@@ -1,0 +1,30 @@
+# Clubhouse agent manager
+.clubhouse/agents/
+.clubhouse/.local/
+.clubhouse/agents.json
+.clubhouse/settings.local.json
+
+# Claude
+.claude/
+
+# Java
+target/
+*.class
+*.jar
+*.war
+.settings/
+.project
+.classpath
+.idea/
+*.iml
+
+# Node.js
+node_modules/
+package-lock.json
+
+# OS
+.DS_Store
+
+# Environment / secrets
+.env
+*.env.local

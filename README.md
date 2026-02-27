@@ -1,6 +1,6 @@
 # Healthcare Patient Communication Pipeline
 
-**Camunda 8 as an AI Agent Orchestration Layer** — a demo showing how BPMN process orchestration brings governance, compliance, and visibility to multi-agent AI systems.
+**Camunda 8 as an AI Agent Orchestration Layer** — a production-representative demo showing how BPMN process orchestration brings governance, compliance, and visibility to multi-agent AI systems.
 
 Built entirely by **Claude Code** (Anthropic's CLI agent) as the development agent, using **Google Gemini** as the runtime AI model powering the patient-facing agents.
 
@@ -12,53 +12,88 @@ AI agents are powerful but ungoverned. When you chain multiple LLM agents togeth
 
 Use **Camunda 8** as the orchestration layer. The BPMN diagram _is_ the governance policy. Compliance gates are enforced by the engine, not by hope. Every agent action is logged. Human-in-the-loop approval is a first-class concept.
 
-## What This Demo Does
+## Three Production Pillars
 
-After a doctor visit, the system automatically generates a personalized post-visit summary and care instructions for the patient — in their preferred language, with drug interaction warnings, compliance-checked, and clinician-approved.
+### 1. LLM vs Automation Split
+
+Not everything needs an LLM. The pipeline uses deterministic automation where reliability matters and LLM where reasoning/language is needed.
+
+| Task | Method | Rationale |
+|------|--------|-----------|
+| Drug interaction check | **Rules engine** (JSON lookup) | Known facts, not opinions. LLM hallucination here is dangerous. |
+| PHI pattern scan | **Regex/pattern matching** | SSN, MRN, insurance ID formats are deterministic patterns. |
+| Readability scoring | **Flesch-Kincaid algorithm** | It's a formula, not a judgment call. |
+| Completeness check | **String matching** | Does draft mention every Rx, Dx, warning? Deterministic. |
+| Draft summary | **LLM** (Gemini) | Creative language generation requires language understanding. |
+| Translation | **LLM** (Gemini) | Nuanced medical translation needs contextual understanding. |
+| Grounding + tone eval | **LLM** (Gemini) | Detecting hallucinations and assessing empathy requires reasoning. |
+
+**3 of 7 checks use LLM. The other 4 are pure automation.** Right tool for the job.
+
+### 2. LLM Evals as Quality Gates
+
+Automated pre-checks + LLM eval with an auto-regeneration loop:
+
+| Eval | Method | Threshold |
+|------|--------|-----------|
+| Readability | Flesch-Kincaid | ≤ grade 8 |
+| Completeness | String matching | ≥ 0.9 |
+| PHI scan | Regex | clean (no patterns) |
+| Factual grounding | LLM eval | ≥ 0.85 |
+| Tone/empathy | LLM eval | pass |
+
+**Auto-regeneration loop**: If eval fails on the first attempt, the system automatically regenerates the draft with targeted feedback (no human involved). If it fails again, it escalates to the clinician flagged as "failed after 2 attempts."
+
+### 3. HIPAA Audit Trail
+
+Every worker writes a structured audit entry tracking: what PHI was accessed, whether it left the system, which service received it, and whether the step was LLM or automation. A final HIPAA compliance report is compiled as a process variable, visible in Operate.
+
+## Pipeline Flow
 
 ```
 [Visit Completed]
-        │
-  [Ingest Visit Data]
-        │
-  ══ Parallel Gateway ══
-   │         │         │
-   ▼         ▼         ▼
- Draft    Translate   Check Drug
- Summary  to Patient  Interactions
-(Gemini)  Language    (Gemini)
-          (Gemini)
-   │         │         │
-  ══ Join Gateway ══
-        │
-  [Compliance Review]  ← AI governance gate (Gemini)
-        │
-  <Passed?> ──No──→ [Clinician Approval] (flagged)
-        │ Yes
-  [Clinician Approval] ← human-in-the-loop (Tasklist)
-        │
-  <Approved?> ──No──→ [Revise with feedback] → back to Compliance
-        │ Yes
-  [Send to Patient via Email]  ← delivered via Resend API
+  → [Ingest Visit Data]                        (automation)
+  → ══ Parallel Gateway ══
+      → [Draft Summary]                        (LLM — Gemini)
+      → [Translate to Patient Language]         (LLM — Gemini)
+      → [Drug Interaction Check — Rules Engine] (automation)
+    ══ Join ══
+  → [Automated Pre-Checks]                     (automation)
+      • Flesch-Kincaid readability
+      • Completeness checklist
+      • PHI pattern scan
+  → [LLM Eval: Grounding + Tone]               (LLM — Gemini)
+  → [Compile Eval Report]                       (automation)
+  → <Meets Benchmark?>
+      → Yes → [Clinician Approval]
+      → No  → <Attempt ≤ 1?>
+                → Yes → [Auto-Regenerate Draft] → back to Pre-Checks
+                → No  → [Clinician Approval] (flagged: failed after 2 attempts)
+  → <Approved?>
+      → Yes → [Compile HIPAA Report] → [Send to Patient via Email]
+      → No  → [Revise Draft with Feedback] → back to Pre-Checks
 ```
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────┐
-│          Camunda 8 (Self-Managed)                │
-│  Zeebe (engine) + Operate (monitor) + Tasklist   │
-└────────────────────┬─────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│          Camunda 8 (Self-Managed)                        │
+│  Zeebe (engine) + Operate (monitor) + Tasklist           │
+└────────────────────┬─────────────────────────────────────┘
                      │ gRPC
-┌────────────────────▼─────────────────────────────┐
-│           Node.js Zeebe Workers                  │
-│                                                  │
-│  ingest-visit-data    draft-summary (LangChain)  │
-│  translate (LangChain)                           │
-│  check-drug-interactions (LangChain)             │
-│  compliance-review (LangChain)                   │
-│  send-to-patient (Resend email)                  │
-└──────────┬─────────────────────────┬─────────────┘
+┌────────────────────▼─────────────────────────────────────┐
+│           Node.js Zeebe Workers (10 total)                │
+│                                                          │
+│  AUTOMATION (7):                                         │
+│    ingest-visit-data, drug-interaction-rules,            │
+│    automated-pre-checks, compile-eval-report,            │
+│    compile-hipaa-report, auto-regenerate-draft,          │
+│    send-to-patient (Resend)                              │
+│                                                          │
+│  LLM (3):                                                │
+│    draft-summary, translate, llm-eval (all LangChain)    │
+└──────────┬─────────────────────────┬─────────────────────┘
            │                         │
 ┌──────────▼──────────┐   ┌─────────▼───────────┐
 │  Google Gemini API  │   │    Resend API        │
@@ -70,27 +105,16 @@ After a doctor visit, the system automatically generates a personalized post-vis
 
 | Component | Technology | Purpose |
 |-----------|-----------|---------|
-| Process orchestration | Camunda 8 (Zeebe) | Enforces workflow, compliance gates, audit trail |
+| Process orchestration | Camunda 8 (Zeebe) | Enforces workflow, eval gates, audit trail |
 | Process monitoring | Camunda Operate | Dashboard for all running processes |
 | Human approval | Camunda Tasklist | Clinician reviews and approves communications |
 | AI agent framework | LangChain | Structured LLM calls with typed output (Zod schemas) |
-| Runtime LLM | Google Gemini (2.5-flash) | Powers drafting, translation, drug checks, compliance |
+| Runtime LLM | Google Gemini (2.5-flash) | Powers drafting, translation, and grounding/tone eval |
 | Development agent | Claude Code (Anthropic) | Built the entire project — code, BPMN, architecture |
 | Email delivery | Resend | Sends final approved communication to patient via email |
-| Workers | Node.js / TypeScript | Connects BPMN tasks to LangChain agents |
-| Infrastructure | Docker or local install | Runs Camunda 8 self-managed |
-
-## Key Features Demonstrated
-
-| Camunda Feature | What It Shows |
-|----------------|---------------|
-| **Parallel Gateway** | 3 AI agents (draft, translate, drug check) run simultaneously |
-| **Exclusive Gateway** | Conditional routing based on compliance review results |
-| **User Task** | Clinician must approve before communication is sent (visible in Tasklist) |
-| **Retry / Loop** | Rejected drafts loop back with clinician feedback |
-| **Service Tasks** | Each task calls a LangChain agent via a Zeebe worker |
-| **Operate Dashboard** | Full visibility into where every process instance stands |
-| **Audit Trail** | Every variable, decision, and timestamp stored in Zeebe |
+| Drug interaction rules | JSON rules engine | Deterministic drug interaction checks (no LLM) |
+| Quality checks | Flesch-Kincaid, regex, string matching | Automated readability, PHI scan, completeness |
+| Workers | Node.js / TypeScript | 10 workers: 7 automation + 3 LLM |
 
 ## Prerequisites
 
@@ -127,7 +151,15 @@ npm run start:workers
 # 7. (In another terminal) Start a patient communication
 npm run start:process
 
-# 8. Approve in Tasklist
+# 8. Watch the worker logs — you'll see:
+#    - Parallel agents running (draft, translate, drug-check-rules)
+#    - Automated pre-checks (readability, completeness, PHI scan)
+#    - LLM eval (grounding + tone)
+#    - Auto-regen if eval fails, or clinician approval
+#    - HIPAA compliance report compiled
+#    - Email sent
+
+# 9. If clinician approval is needed:
 # Open http://localhost:8080/tasklist (login: demo/demo)
 # Find the "Clinician Approval" task and complete it
 ```
@@ -137,52 +169,48 @@ npm run start:process
 - **Tasklist** (human approval): http://localhost:8080/tasklist
 - Login: `demo` / `demo`
 
-## The Compliance Story
+## Sample Patients
 
-This is the core argument for Camunda as an agent orchestration tool:
+The pipeline comes with 3 sample patient cases:
 
-1. **The BPMN diagram IS the governance policy** — auditors can read it, regulators can review it, compliance teams can validate it. No black-box agent chains.
+| Patient | Language | Complexity | Key Challenge |
+|---------|----------|------------|---------------|
+| Maria Garcia | Spanish | Simple | 1 diagnosis, 1 Rx, antibiotics |
+| James Thompson | English | Complex | 3 diagnoses, insulin + 2 Rx, 3 existing meds |
+| Anh Nguyen | Vietnamese | Mental health | Anxiety + insomnia, serotonin syndrome risk |
 
-2. **Compliance gates are enforced by the engine** — the compliance review agent _cannot_ be skipped. It's not a suggestion, it's an enforced process step.
-
-3. **Human approval is a first-class concept** — the clinician approval User Task means Camunda literally will not proceed until a human signs off. No "auto-approve" loophole.
-
-4. **Full audit trail out of the box** — every process variable, every decision, every timestamp is stored in Zeebe and visible in Operate. No custom logging needed.
-
-5. **Failure handling is built in** — if an agent fails, Camunda handles retries, timeouts, and escalation. If a draft is rejected, it loops back with feedback automatically.
-
-## How It Was Built
-
-This entire project — architecture, BPMN diagram, all TypeScript code, Docker configuration, and documentation — was built by **Claude Code** (Anthropic's AI coding agent) in a single interactive session. The human provided direction and decisions; Claude Code wrote all the code.
-
-The AI agents themselves use **Google Gemini 2.5 Flash** via LangChain's provider-agnostic abstraction. Swapping to a different LLM provider (Claude, GPT-4, etc.) is a 2-line change per agent file thanks to LangChain.
+A random patient is selected each run. All three have been tested end-to-end.
 
 ## Project Structure
 
 ```
-├── bpmn/                          # BPMN process diagrams
-│   └── patient-communication.bpmn
-├── docker/                        # Camunda 8 Docker Compose
-│   ├── docker-compose.yaml
-│   └── .env
+├── bpmn/                              # BPMN process diagrams
+│   └── patient-communication.bpmn     # v4 — with eval gates + auto-regen loop
 ├── src/
-│   ├── agents/                    # LangChain AI agents (Gemini)
-│   │   ├── draft-summary.ts       # Generates patient-friendly visit summary
-│   │   ├── translate.ts           # Translates to patient's language
-│   │   ├── drug-interaction-check.ts  # Checks drug interactions
-│   │   └── compliance-review.ts   # PHI, readability, accuracy checks
-│   ├── workers/                   # Zeebe job workers
-│   │   └── index.ts               # All 6 workers registered here
-│   ├── types/                     # TypeScript type definitions
-│   │   └── process-variables.ts
-│   ├── data/                      # Sample data
-│   │   └── sample-visit.ts
-│   ├── deploy.ts                  # BPMN deployment script
-│   ├── start-process.ts           # Process instance starter
-│   ├── approve.ts                 # Clinician approval CLI (alternative to Tasklist)
-│   └── index.ts                   # Usage banner
-├── docs/plans/                    # Design and implementation docs
-├── .env.example                   # Environment variable template
+│   ├── agents/                        # LLM agents (Gemini via LangChain)
+│   │   ├── draft-summary.ts           # Generates patient-friendly visit summary
+│   │   ├── translate.ts               # Translates to patient's language
+│   │   └── eval.ts                    # Grounding + tone quality eval
+│   ├── automation/                    # Deterministic automation modules
+│   │   ├── drug-interaction-rules.ts  # Rules engine (replaces LLM drug check)
+│   │   ├── readability.ts             # Flesch-Kincaid grade level
+│   │   ├── completeness.ts            # Checks all Rx/Dx/warnings mentioned
+│   │   ├── phi-scanner.ts             # Regex scan for PHI patterns
+│   │   ├── pre-checks.ts              # Orchestrates all 3 automated checks
+│   │   └── hipaa-audit.ts             # Audit step creation + report compilation
+│   ├── rules/                         # Deterministic rules data
+│   │   └── drug-interactions.json     # Known drug interaction pairs + side effects
+│   ├── workers/                       # Zeebe job workers
+│   │   └── index.ts                   # All 10 workers (7 automation + 3 LLM)
+│   ├── types/                         # TypeScript type definitions
+│   │   └── process-variables.ts       # Interfaces for evals, audit, automation
+│   ├── data/                          # Sample data
+│   │   └── sample-visit.ts            # 3 patient cases with random selection
+│   ├── deploy.ts                      # BPMN deployment script
+│   ├── start-process.ts               # Process instance starter
+│   └── approve.ts                     # Clinician approval CLI
+├── docs/plans/                        # Design and implementation docs
+├── .env.example                       # Environment variable template
 └── README.md
 ```
 

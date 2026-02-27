@@ -1,0 +1,109 @@
+{
+  "interactions": [
+    {
+      "drugs": ["amoxicillin", "methotrexate"],
+      "severity": "high",
+      "description": "Amoxicillin may increase methotrexate toxicity by reducing renal clearance.",
+      "warning": "If you are taking Methotrexate, your doctor should monitor your blood levels closely while taking Amoxicillin."
+    },
+    {
+      "drugs": ["amoxicillin", "warfarin"],
+      "severity": "moderate",
+      "description": "Amoxicillin may enhance the anticoagulant effect of Warfarin.",
+      "warning": "If you are taking Warfarin (a blood thinner), watch for unusual bruising or bleeding while taking Amoxicillin and report it to your doctor."
+    },
+    {
+      "drugs": ["lisinopril", "metformin"],
+      "severity": "low",
+      "description": "Lisinopril may rarely enhance the blood-sugar-lowering effect of Metformin.",
+      "warning": "Monitor your blood sugar levels regularly. Lisinopril may occasionally enhance the effect of Metformin, potentially causing low blood sugar."
+    },
+    {
+      "drugs": ["lisinopril", "potassium supplements"],
+      "severity": "high",
+      "description": "Lisinopril can increase potassium levels; combined with potassium supplements may cause dangerous hyperkalemia.",
+      "warning": "Do not take potassium supplements without your doctor's guidance while on Lisinopril."
+    },
+    {
+      "drugs": ["insulin glargine", "metformin"],
+      "severity": "moderate",
+      "description": "Combined use increases risk of hypoglycemia.",
+      "warning": "You are taking both insulin and Metformin. Monitor your blood sugar closely and watch for signs of low blood sugar: shakiness, sweating, confusion, fast heartbeat."
+    },
+    {
+      "drugs": ["insulin glargine", "lisinopril"],
+      "severity": "low",
+      "description": "Lisinopril may slightly enhance the blood-sugar-lowering effect of insulin.",
+      "warning": "Your blood pressure medication (Lisinopril) may slightly increase insulin's effect. Monitor blood sugar as directed."
+    },
+    {
+      "drugs": ["sertraline", "trazodone"],
+      "severity": "high",
+      "description": "Both drugs increase serotonin levels. Combined use raises the risk of serotonin syndrome.",
+      "warning": "IMPORTANT: Taking Sertraline and Trazodone together increases the risk of serotonin syndrome. Seek immediate medical attention if you experience: agitation, rapid heartbeat, high temperature, muscle twitching, or confusion."
+    },
+    {
+      "drugs": ["sertraline", "levothyroxine"],
+      "severity": "low",
+      "description": "Sertraline may slightly reduce the effectiveness of Levothyroxine.",
+      "warning": "Your thyroid medication (Levothyroxine) effectiveness may be slightly reduced. Take Levothyroxine on an empty stomach, at least 4 hours apart from Sertraline."
+    },
+    {
+      "drugs": ["trazodone", "levothyroxine"],
+      "severity": "low",
+      "description": "No significant direct interaction, but Trazodone's sedative effects should be monitored.",
+      "warning": "Trazodone may cause drowsiness. Take it at bedtime as directed."
+    },
+    {
+      "drugs": ["metformin", "atorvastatin"],
+      "severity": "low",
+      "description": "Generally safe combination. Atorvastatin may slightly increase blood sugar in some patients.",
+      "warning": "Continue monitoring your blood sugar levels as usual. Report any unusual muscle pain or weakness to your doctor."
+    },
+    {
+      "drugs": ["aspirin", "lisinopril"],
+      "severity": "moderate",
+      "description": "High-dose aspirin may reduce the blood-pressure-lowering effect of Lisinopril.",
+      "warning": "Low-dose aspirin (81mg) is generally fine with Lisinopril. Report any changes in blood pressure readings to your doctor."
+    }
+  ],
+  "sideEffects": {
+    "amoxicillin": [
+      "May cause nausea, diarrhea, or stomach upset. Taking with food may help.",
+      "Report any signs of allergic reaction immediately: rash, itching, swelling, severe dizziness, or trouble breathing.",
+      "Complete the full course of antibiotics even if you feel better."
+    ],
+    "lisinopril": [
+      "May cause a dry cough, dizziness, or lightheadedness, especially when standing up quickly.",
+      "Stay hydrated and avoid getting overheated."
+    ],
+    "metformin": [
+      "Take with food to reduce stomach upset.",
+      "Avoid excessive alcohol while taking Metformin.",
+      "Report any unusual muscle pain, trouble breathing, or unusual fatigue."
+    ],
+    "insulin glargine": [
+      "Store insulin properly (refrigerated, not frozen).",
+      "Rotate injection sites to prevent skin changes.",
+      "Always have a fast-acting sugar source available in case of low blood sugar."
+    ],
+    "sertraline": [
+      "May cause nausea, headache, or difficulty sleeping during the first 1-2 weeks. These usually improve.",
+      "Do not stop taking abruptly — talk to your doctor about tapering.",
+      "Avoid alcohol while taking this medication."
+    ],
+    "trazodone": [
+      "Take at bedtime — causes significant drowsiness.",
+      "Avoid driving or operating machinery until you know how it affects you.",
+      "Do not combine with alcohol."
+    ],
+    "atorvastatin": [
+      "Take at the same time each day.",
+      "Report any unexplained muscle pain, tenderness, or weakness."
+    ],
+    "levothyroxine": [
+      "Take on an empty stomach, 30-60 minutes before breakfast.",
+      "Take at least 4 hours apart from calcium, iron, or antacids."
+    ]
+  }
+}

@@ -34,12 +34,17 @@
     "@langchain/core": "^1.1.29",
     "@langchain/google-genai": "^2.1.21",
     "@langchain/langgraph": "^1.2.0",
+    "@react-email/components": "^1.0.8",
     "dotenv": "^17.3.1",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "resend": "^6.9.2",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/node": "^25.3.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
   }

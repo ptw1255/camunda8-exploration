@@ -58,7 +58,11 @@
       <bpmn:outgoing>Flow_ComplianceFailed</bpmn:outgoing>
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="Task_ClinicianApproval" name="Clinician Approval">
+      <bpmn:extensionElements>
+        <zeebe:userTask />
+      </bpmn:extensionElements>
       <bpmn:incoming>Flow_CompliancePassed</bpmn:incoming>
+      <bpmn:incoming>Flow_ComplianceFailed</bpmn:incoming>
       <bpmn:outgoing>Flow_Approval_to_Gateway</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:exclusiveGateway id="Gateway_Approved" name="Approved?" default="Flow_Approved">
@@ -97,7 +101,7 @@
     <bpmn:sequenceFlow id="Flow_Join_to_Compliance" sourceRef="Gateway_ParallelJoin" targetRef="Task_ComplianceReview" />
     <bpmn:sequenceFlow id="Flow_Compliance_to_Gateway" sourceRef="Task_ComplianceReview" targetRef="Gateway_CompliancePassed" />
     <bpmn:sequenceFlow id="Flow_CompliancePassed" name="Passed" sourceRef="Gateway_CompliancePassed" targetRef="Task_ClinicianApproval" />
-    <bpmn:sequenceFlow id="Flow_ComplianceFailed" name="Failed" sourceRef="Gateway_CompliancePassed" targetRef="EndEvent_Flagged">
+    <bpmn:sequenceFlow id="Flow_ComplianceFailed" name="Failed — Needs Review" sourceRef="Gateway_CompliancePassed" targetRef="Task_ClinicianApproval">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= complianceReview.passed = false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="Flow_Approval_to_Gateway" sourceRef="Task_ClinicianApproval" targetRef="Gateway_Approved" />

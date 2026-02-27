@@ -2,6 +2,8 @@
 
 **Camunda 8 as an AI Agent Orchestration Layer** — a demo showing how BPMN process orchestration brings governance, compliance, and visibility to multi-agent AI systems.
 
+Built entirely by **Claude Code** (Anthropic's CLI agent) as the development agent, using **Google Gemini** as the runtime AI model powering the patient-facing agents.
+
 ## The Problem
 
 AI agents are powerful but ungoverned. When you chain multiple LLM agents together — drafting content, checking compliance, translating — there's no built-in way to enforce that a human reviews the output, that compliance checks can't be skipped, or that every decision is auditable.
@@ -24,18 +26,18 @@ After a doctor visit, the system automatically generates a personalized post-vis
    ▼         ▼         ▼
  Draft    Translate   Check Drug
  Summary  to Patient  Interactions
-(Claude)  Language    (Claude)
-          (Claude)
+(Gemini)  Language    (Gemini)
+          (Gemini)
    │         │         │
   ══ Join Gateway ══
         │
-  [Compliance Review]  ← automated governance gate
+  [Compliance Review]  ← AI governance gate (Gemini)
         │
-  <Passed?> ──No──→ [Flagged for Manual Review]
+  <Passed?> ──No──→ [Clinician Approval] (flagged)
         │ Yes
-  [Clinician Approval] ← human-in-the-loop
+  [Clinician Approval] ← human-in-the-loop (Tasklist)
         │
-  <Approved?> ──No──→ [Revise with feedback]
+  <Approved?> ──No──→ [Revise with feedback] → back to Compliance
         │ Yes
   [Send to Patient]
 ```
@@ -44,23 +46,23 @@ After a doctor visit, the system automatically generates a personalized post-vis
 
 ```
 ┌──────────────────────────────────────────────────┐
-│              Camunda 8 (Docker)                  │
+│          Camunda 8 (Self-Managed)                │
 │  Zeebe (engine) + Operate (monitor) + Tasklist   │
 └────────────────────┬─────────────────────────────┘
                      │ gRPC
 ┌────────────────────▼─────────────────────────────┐
 │           Node.js Zeebe Workers                  │
 │                                                  │
-│  ingest-visit-data    draft-summary (LangGraph)  │
-│  translate (LangGraph)                           │
-│  check-drug-interactions (LangGraph)             │
-│  compliance-review (LangGraph)                   │
+│  ingest-visit-data    draft-summary (LangChain)  │
+│  translate (LangChain)                           │
+│  check-drug-interactions (LangChain)             │
+│  compliance-review (LangChain)                   │
 │  send-to-patient                                 │
 └────────────────────┬─────────────────────────────┘
                      │
           ┌──────────▼──────────┐
-          │    Claude API       │
-          │   (Anthropic)       │
+          │  Google Gemini API  │
+          │  (gemini-2.5-flash) │
           └─────────────────────┘
 ```
 
@@ -71,10 +73,11 @@ After a doctor visit, the system automatically generates a personalized post-vis
 | Process orchestration | Camunda 8 (Zeebe) | Enforces workflow, compliance gates, audit trail |
 | Process monitoring | Camunda Operate | Dashboard for all running processes |
 | Human approval | Camunda Tasklist | Clinician reviews and approves communications |
-| AI agent framework | LangGraph (LangChain) | Structures agent reasoning and tool use |
-| LLM | Claude (Anthropic) | Powers drafting, translation, compliance checking |
-| Workers | Node.js / TypeScript | Connects BPMN tasks to LangGraph agents |
-| Infrastructure | Docker Compose | Runs Camunda 8 locally |
+| AI agent framework | LangChain | Structured LLM calls with typed output (Zod schemas) |
+| Runtime LLM | Google Gemini (2.5-flash) | Powers drafting, translation, drug checks, compliance |
+| Development agent | Claude Code (Anthropic) | Built the entire project — code, BPMN, architecture |
+| Workers | Node.js / TypeScript | Connects BPMN tasks to LangChain agents |
+| Infrastructure | Docker or local install | Runs Camunda 8 self-managed |
 
 ## Key Features Demonstrated
 
@@ -82,17 +85,17 @@ After a doctor visit, the system automatically generates a personalized post-vis
 |----------------|---------------|
 | **Parallel Gateway** | 3 AI agents (draft, translate, drug check) run simultaneously |
 | **Exclusive Gateway** | Conditional routing based on compliance review results |
-| **User Task** | Clinician must approve before communication is sent |
+| **User Task** | Clinician must approve before communication is sent (visible in Tasklist) |
 | **Retry / Loop** | Rejected drafts loop back with clinician feedback |
-| **Service Tasks** | Each task calls a LangGraph agent via a Zeebe worker |
+| **Service Tasks** | Each task calls a LangChain agent via a Zeebe worker |
 | **Operate Dashboard** | Full visibility into where every process instance stands |
 | **Audit Trail** | Every variable, decision, and timestamp stored in Zeebe |
 
 ## Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) (v20.10+)
 - [Node.js](https://nodejs.org/) (v18+)
-- [Anthropic API key](https://console.anthropic.com/)
+- [Google Gemini API key](https://aistudio.google.com/apikey) (paid plan recommended — free tier has strict rate limits)
+- A running Camunda 8 instance (local self-managed or Docker)
 
 ## Quick Start
 
@@ -106,11 +109,11 @@ npm install
 
 # 3. Set your API key
 cp .env.example .env
-# Edit .env and add your ANTHROPIC_API_KEY
+# Edit .env and add your GOOGLE_API_KEY
 
-# 4. Start Camunda 8
+# 4. Start Camunda 8 (if not already running)
 npm run docker:up
-# Wait ~60 seconds for services to be healthy
+# Wait ~60-90 seconds for services to be healthy
 
 # 5. Deploy the BPMN process
 npm run deploy
@@ -118,14 +121,18 @@ npm run deploy
 # 6. Start the AI agent workers
 npm run start:workers
 
-# 7. (In another terminal) Start the clinician approval handler
-npm run approve
-
-# 8. (In another terminal) Kick off a patient communication
+# 7. (In another terminal) Start a patient communication
 npm run start:process
+
+# 8. Approve in Tasklist
+# Open http://localhost:8080/tasklist (login: demo/demo)
+# Find the "Clinician Approval" task and complete it
 ```
 
-Then open http://localhost:8088/operate to watch the process execute in real-time.
+**Dashboards:**
+- **Operate** (process visualization): http://localhost:8080/operate
+- **Tasklist** (human approval): http://localhost:8080/tasklist
+- Login: `demo` / `demo`
 
 ## The Compliance Story
 
@@ -141,6 +148,12 @@ This is the core argument for Camunda as an agent orchestration tool:
 
 5. **Failure handling is built in** — if an agent fails, Camunda handles retries, timeouts, and escalation. If a draft is rejected, it loops back with feedback automatically.
 
+## How It Was Built
+
+This entire project — architecture, BPMN diagram, all TypeScript code, Docker configuration, and documentation — was built by **Claude Code** (Anthropic's AI coding agent) in a single interactive session. The human provided direction and decisions; Claude Code wrote all the code.
+
+The AI agents themselves use **Google Gemini 2.5 Flash** via LangChain's provider-agnostic abstraction. Swapping to a different LLM provider (Claude, GPT-4, etc.) is a 2-line change per agent file thanks to LangChain.
+
 ## Project Structure
 
 ```
@@ -150,21 +163,23 @@ This is the core argument for Camunda as an agent orchestration tool:
 │   ├── docker-compose.yaml
 │   └── .env
 ├── src/
-│   ├── agents/                    # LangGraph AI agents
-│   │   ├── draft-summary.ts
-│   │   ├── translate.ts
-│   │   ├── drug-interaction-check.ts
-│   │   └── compliance-review.ts
+│   ├── agents/                    # LangChain AI agents (Gemini)
+│   │   ├── draft-summary.ts       # Generates patient-friendly visit summary
+│   │   ├── translate.ts           # Translates to patient's language
+│   │   ├── drug-interaction-check.ts  # Checks drug interactions
+│   │   └── compliance-review.ts   # PHI, readability, accuracy checks
 │   ├── workers/                   # Zeebe job workers
-│   │   └── index.ts
+│   │   └── index.ts               # All 6 workers registered here
 │   ├── types/                     # TypeScript type definitions
 │   │   └── process-variables.ts
 │   ├── data/                      # Sample data
 │   │   └── sample-visit.ts
 │   ├── deploy.ts                  # BPMN deployment script
 │   ├── start-process.ts           # Process instance starter
-│   └── approve.ts                 # Clinician approval CLI
+│   ├── approve.ts                 # Clinician approval CLI (alternative to Tasklist)
+│   └── index.ts                   # Usage banner
 ├── docs/plans/                    # Design and implementation docs
+├── .env.example                   # Environment variable template
 └── README.md
 ```
 

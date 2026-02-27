@@ -91,7 +91,8 @@ zeebe.createWorker({
       drugInteractionCheck
     )
 
-    console.log(`[compliance] Passed: ${complianceReview.passed}, Flags: ${complianceReview.flags.length}`)
+    console.log(`[compliance] Passed: ${complianceReview.passed}, PHI: ${complianceReview.phiExposure}, Readability: ${complianceReview.readabilityOk}, Accuracy: ${complianceReview.medicalAccuracy}`)
+    console.log(`[compliance] Flags: ${complianceReview.flags.join('; ')}`)
     return job.complete({ complianceReview } as any)
   },
   timeout: 60_000,

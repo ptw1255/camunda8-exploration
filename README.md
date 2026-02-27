@@ -34,13 +34,13 @@ Not everything needs an LLM. The pipeline uses deterministic automation where re
 
 Automated pre-checks + LLM eval with an auto-regeneration loop:
 
-| Eval | Method | Threshold |
-|------|--------|-----------|
-| Readability | Flesch-Kincaid | ≤ grade 8 |
-| Completeness | String matching | ≥ 0.9 |
-| PHI scan | Regex | clean (no patterns) |
-| Factual grounding | LLM eval | ≥ 0.85 |
-| Tone/empathy | LLM eval | pass |
+| Eval | Method | Threshold | Why |
+|------|--------|-----------|-----|
+| Readability | Flesch-Kincaid | ≤ grade 8 | Patients have varying literacy levels — medical jargon causes confusion and non-compliance |
+| Completeness | String matching | ≥ 0.9 | Every prescription, diagnosis, and high-severity drug warning must appear — missing info is a liability |
+| PHI scan | Regex | clean (no patterns) | LLMs can leak SSNs, MRNs, or insurance IDs from context — catch it before it leaves the system |
+| Factual grounding | LLM eval | ≥ 0.85 | LLMs hallucinate — the draft must only contain information present in the visit data |
+| Tone/empathy | LLM eval | pass | Patients receiving diagnoses need warmth and clarity, not clinical detachment |
 
 **Auto-regeneration loop**: If eval fails on the first attempt, the system automatically regenerates the draft with targeted feedback (no human involved). If it fails again, it escalates to the clinician flagged as "failed after 2 attempts."
 

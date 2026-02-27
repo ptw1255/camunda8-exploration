@@ -1,0 +1,531 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  ============================================================================
+  Healthcare Patient Communication Pipeline
+  ============================================================================
+
+  This BPMN process orchestrates multiple AI agents (powered by LangGraph + Claude)
+  to generate compliant post-visit patient communications.
+
+  PROCESS FLOW:
+  1. Visit data is ingested
+  2. Three AI agents run IN PARALLEL:
+     - Draft Summary: generates a patient-friendly visit summary
+     - Translate: translates content to the patient's preferred language
+     - Drug Interaction Check: analyzes medications for interactions
+  3. An automated Compliance Review agent checks for:
+     - PHI exposure (HIPAA-style)
+     - Readability (must be <= 8th grade level)
+     - Medical accuracy (meds/dosages match visit data)
+  4. If compliance fails -> flagged for manual review (process ends)
+  5. If compliance passes -> a human CLINICIAN must approve
+  6. If clinician rejects -> draft is revised with feedback and re-reviewed
+  7. If clinician approves -> communication is sent to the patient
+
+  KEY CAMUNDA FEATURES DEMONSTRATED:
+  - Parallel Gateway: 3 agents run simultaneously
+  - Exclusive Gateway: conditional routing based on compliance/approval
+  - User Task: human-in-the-loop clinician approval
+  - Retry Loop: rejected drafts loop back for revision
+  - Service Tasks: each calls a LangGraph agent via Zeebe workers
+  - Audit Trail: all process variables stored in Zeebe
+  ============================================================================
+-->
+
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_1"
+  targetNamespace="http://bpmn.io/schema/bpmn"
+  exporter="Claude Code"
+  exporterVersion="1.0.0">
+
+  <bpmn:process id="patient-communication-process" name="Patient Communication Pipeline" isExecutable="true">
+
+    <!-- ================================================================== -->
+    <!-- START EVENT                                                         -->
+    <!-- Triggered when a patient visit is completed.                        -->
+    <!-- Input: visitData (patient info, visit notes, prescriptions, etc.)   -->
+    <!-- ================================================================== -->
+    <bpmn:startEvent id="StartEvent_VisitCompleted" name="Visit Completed">
+      <bpmn:outgoing>Flow_Start_to_Ingest</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <!-- ================================================================== -->
+    <!-- SERVICE TASK: Ingest Visit Data                                     -->
+    <!-- Zeebe worker type: "ingest-visit-data"                              -->
+    <!-- In a real system, this would pull from an EHR/EMR system.           -->
+    <!-- For this demo, visit data is passed as a process variable at start. -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_IngestData" name="Ingest Visit Data">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="ingest-visit-data" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Start_to_Ingest</bpmn:incoming>
+      <bpmn:outgoing>Flow_Ingest_to_Fork</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- PARALLEL GATEWAY (FORK)                                             -->
+    <!-- Splits execution into 3 parallel paths. All 3 AI agents run        -->
+    <!-- simultaneously — this is a key demo point showing Camunda's         -->
+    <!-- ability to orchestrate concurrent agent execution.                  -->
+    <!-- ================================================================== -->
+    <bpmn:parallelGateway id="Gateway_ParallelFork" name="Run Agents in Parallel">
+      <bpmn:incoming>Flow_Ingest_to_Fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Fork_to_Draft</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_to_Translate</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_to_DrugCheck</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <!-- ================================================================== -->
+    <!-- PARALLEL PATH 1: Draft Summary (AI Agent)                           -->
+    <!-- Zeebe worker type: "draft-summary"                                  -->
+    <!-- Uses LangGraph + Claude to generate a patient-friendly summary.     -->
+    <!-- Output: draftSummary { content, readabilityScore }                  -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_DraftSummary" name="Draft Summary">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="draft-summary" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Fork_to_Draft</bpmn:incoming>
+      <bpmn:outgoing>Flow_Draft_to_Join</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- PARALLEL PATH 2: Translate to Patient Language (AI Agent)            -->
+    <!-- Zeebe worker type: "translate"                                       -->
+    <!-- Uses LangGraph + Claude to translate content to the patient's        -->
+    <!-- preferred language (e.g., Spanish). Preserves medical accuracy.      -->
+    <!-- Output: translation { language, content }                            -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_Translate" name="Translate to Patient Language">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="translate" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Fork_to_Translate</bpmn:incoming>
+      <bpmn:outgoing>Flow_Translate_to_Join</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- PARALLEL PATH 3: Check Drug Interactions (AI Agent)                  -->
+    <!-- Zeebe worker type: "check-drug-interactions"                         -->
+    <!-- Uses LangGraph + Claude to analyze new prescriptions against         -->
+    <!-- existing medications for potential interactions.                      -->
+    <!-- Output: drugInteractionCheck { safe, interactions[], warnings[] }    -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_DrugCheck" name="Check Drug Interactions">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="check-drug-interactions" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Fork_to_DrugCheck</bpmn:incoming>
+      <bpmn:outgoing>Flow_DrugCheck_to_Join</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- PARALLEL GATEWAY (JOIN)                                              -->
+    <!-- Waits for ALL 3 parallel agents to complete before proceeding.       -->
+    <!-- At this point we have: draftSummary, translation, drugInteractionCheck -->
+    <!-- ================================================================== -->
+    <bpmn:parallelGateway id="Gateway_ParallelJoin" name="All Agents Complete">
+      <bpmn:incoming>Flow_Draft_to_Join</bpmn:incoming>
+      <bpmn:incoming>Flow_Translate_to_Join</bpmn:incoming>
+      <bpmn:incoming>Flow_DrugCheck_to_Join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Join_to_Compliance</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <!-- ================================================================== -->
+    <!-- SERVICE TASK: Compliance Review (AI Agent — Governance Gate)         -->
+    <!-- Zeebe worker type: "compliance-review"                               -->
+    <!-- This is the KEY governance checkpoint. Uses LangGraph + Claude to    -->
+    <!-- enforce three compliance checks:                                     -->
+    <!--   1. PHI Exposure: no SSNs, insurance IDs, raw medical codes        -->
+    <!--   2. Readability: content must be <= 8th grade reading level         -->
+    <!--   3. Medical Accuracy: meds/dosages match original visit data        -->
+    <!-- This task CANNOT be skipped — it's enforced by the BPMN process.    -->
+    <!-- Output: complianceReview { passed, phiExposure, readabilityOk,      -->
+    <!--                            medicalAccuracy, flags[] }               -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_ComplianceReview" name="Compliance Review">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="compliance-review" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Join_to_Compliance</bpmn:incoming>
+      <bpmn:incoming>Flow_Revise_to_Compliance</bpmn:incoming>
+      <bpmn:outgoing>Flow_Compliance_to_Gateway</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- EXCLUSIVE GATEWAY: Compliance Passed?                                -->
+    <!-- Routes based on the compliance review result.                        -->
+    <!-- If passed=true  -> proceed to clinician approval                     -->
+    <!-- If passed=false -> flag for manual review (process ends)             -->
+    <!-- Uses FEEL expression: = complianceReview.passed                      -->
+    <!-- ================================================================== -->
+    <bpmn:exclusiveGateway id="Gateway_CompliancePassed" name="Compliance Passed?" default="Flow_CompliancePassed">
+      <bpmn:incoming>Flow_Compliance_to_Gateway</bpmn:incoming>
+      <bpmn:outgoing>Flow_CompliancePassed</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ComplianceFailed</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ================================================================== -->
+    <!-- USER TASK: Clinician Approval (Human-in-the-Loop)                    -->
+    <!-- This is a HUMAN task — Camunda will NOT proceed until a clinician    -->
+    <!-- reviews the draft summary and explicitly approves or rejects it.     -->
+    <!-- The clinician sees: draft content, compliance results, drug warnings -->
+    <!-- They can approve (proceed to send) or reject (with feedback).        -->
+    <!-- Handled by approve.ts CLI or Camunda Tasklist UI.                    -->
+    <!-- Output: clinicianDecision { approved, feedback }                     -->
+    <!-- ================================================================== -->
+    <bpmn:userTask id="Task_ClinicianApproval" name="Clinician Approval">
+      <bpmn:incoming>Flow_CompliancePassed</bpmn:incoming>
+      <bpmn:outgoing>Flow_Approval_to_Gateway</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <!-- ================================================================== -->
+    <!-- EXCLUSIVE GATEWAY: Approved?                                         -->
+    <!-- Routes based on the clinician's decision.                            -->
+    <!-- If approved=true  -> send the communication to the patient           -->
+    <!-- If approved=false -> revise the draft with clinician feedback         -->
+    <!-- Uses FEEL expression: = clinicianDecision.approved                    -->
+    <!-- ================================================================== -->
+    <bpmn:exclusiveGateway id="Gateway_Approved" name="Approved?" default="Flow_Approved">
+      <bpmn:incoming>Flow_Approval_to_Gateway</bpmn:incoming>
+      <bpmn:outgoing>Flow_Approved</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Rejected</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ================================================================== -->
+    <!-- SERVICE TASK: Send to Patient                                        -->
+    <!-- Zeebe worker type: "send-to-patient"                                 -->
+    <!-- Final step — sends the approved communication to the patient.        -->
+    <!-- In a real system: email, patient portal, SMS, etc.                   -->
+    <!-- For this demo: logs the final English + translated versions.          -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_SendToPatient" name="Send to Patient">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="send-to-patient" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Approved</bpmn:incoming>
+      <bpmn:outgoing>Flow_Send_to_End</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- SERVICE TASK: Revise Draft (Rejection Loop)                           -->
+    <!-- Zeebe worker type: "draft-summary" (same agent, with feedback)       -->
+    <!-- When the clinician rejects, this task re-invokes the draft agent     -->
+    <!-- with the clinician's feedback so it can revise the summary.          -->
+    <!-- After revision, it loops back to Compliance Review for re-check.     -->
+    <!-- This loop continues until the clinician approves.                    -->
+    <!-- ================================================================== -->
+    <bpmn:serviceTask id="Task_ReviseDraft" name="Revise Draft">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="draft-summary" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Rejected</bpmn:incoming>
+      <bpmn:outgoing>Flow_Revise_to_Compliance</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ================================================================== -->
+    <!-- END EVENTS                                                           -->
+    <!-- ================================================================== -->
+
+    <!-- Happy path: communication was approved and sent -->
+    <bpmn:endEvent id="EndEvent_Sent" name="Communication Sent">
+      <bpmn:incoming>Flow_Send_to_End</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- Unhappy path: compliance review failed, needs manual intervention -->
+    <bpmn:endEvent id="EndEvent_Flagged" name="Flagged for Manual Review">
+      <bpmn:incoming>Flow_ComplianceFailed</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- ================================================================== -->
+    <!-- SEQUENCE FLOWS                                                       -->
+    <!-- ================================================================== -->
+
+    <!-- Main flow: Start -> Ingest -> Parallel Fork -->
+    <bpmn:sequenceFlow id="Flow_Start_to_Ingest" sourceRef="StartEvent_VisitCompleted" targetRef="Task_IngestData" />
+    <bpmn:sequenceFlow id="Flow_Ingest_to_Fork" sourceRef="Task_IngestData" targetRef="Gateway_ParallelFork" />
+
+    <!-- Parallel fork to 3 agents -->
+    <bpmn:sequenceFlow id="Flow_Fork_to_Draft" sourceRef="Gateway_ParallelFork" targetRef="Task_DraftSummary" />
+    <bpmn:sequenceFlow id="Flow_Fork_to_Translate" sourceRef="Gateway_ParallelFork" targetRef="Task_Translate" />
+    <bpmn:sequenceFlow id="Flow_Fork_to_DrugCheck" sourceRef="Gateway_ParallelFork" targetRef="Task_DrugCheck" />
+
+    <!-- 3 agents back to parallel join -->
+    <bpmn:sequenceFlow id="Flow_Draft_to_Join" sourceRef="Task_DraftSummary" targetRef="Gateway_ParallelJoin" />
+    <bpmn:sequenceFlow id="Flow_Translate_to_Join" sourceRef="Task_Translate" targetRef="Gateway_ParallelJoin" />
+    <bpmn:sequenceFlow id="Flow_DrugCheck_to_Join" sourceRef="Task_DrugCheck" targetRef="Gateway_ParallelJoin" />
+
+    <!-- Join -> Compliance Review -->
+    <bpmn:sequenceFlow id="Flow_Join_to_Compliance" sourceRef="Gateway_ParallelJoin" targetRef="Task_ComplianceReview" />
+
+    <!-- Compliance Review -> Gateway -->
+    <bpmn:sequenceFlow id="Flow_Compliance_to_Gateway" sourceRef="Task_ComplianceReview" targetRef="Gateway_CompliancePassed" />
+
+    <!-- Compliance Gateway: passed -> Clinician Approval (default) -->
+    <bpmn:sequenceFlow id="Flow_CompliancePassed" name="Passed" sourceRef="Gateway_CompliancePassed" targetRef="Task_ClinicianApproval" />
+
+    <!-- Compliance Gateway: failed -> Flagged End Event -->
+    <bpmn:sequenceFlow id="Flow_ComplianceFailed" name="Failed" sourceRef="Gateway_CompliancePassed" targetRef="EndEvent_Flagged">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= complianceReview.passed = false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <!-- Clinician Approval -> Approved Gateway -->
+    <bpmn:sequenceFlow id="Flow_Approval_to_Gateway" sourceRef="Task_ClinicianApproval" targetRef="Gateway_Approved" />
+
+    <!-- Approved Gateway: yes -> Send to Patient (default) -->
+    <bpmn:sequenceFlow id="Flow_Approved" name="Approved" sourceRef="Gateway_Approved" targetRef="Task_SendToPatient" />
+
+    <!-- Approved Gateway: no -> Revise Draft (loop back) -->
+    <bpmn:sequenceFlow id="Flow_Rejected" name="Rejected" sourceRef="Gateway_Approved" targetRef="Task_ReviseDraft">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= clinicianDecision.approved = false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <!-- Revise Draft -> back to Compliance Review (the revision loop) -->
+    <bpmn:sequenceFlow id="Flow_Revise_to_Compliance" sourceRef="Task_ReviseDraft" targetRef="Task_ComplianceReview" />
+
+    <!-- Send to Patient -> End -->
+    <bpmn:sequenceFlow id="Flow_Send_to_End" sourceRef="Task_SendToPatient" targetRef="EndEvent_Sent" />
+
+  </bpmn:process>
+
+  <!-- ==================================================================== -->
+  <!-- DIAGRAM LAYOUT                                                        -->
+  <!-- Visual positioning of all BPMN elements for the Camunda Modeler.      -->
+  <!-- Main flow runs left-to-right at y~220. Parallel paths fan out above   -->
+  <!-- and below. Rejection loop and flagged end are below the main flow.    -->
+  <!-- ==================================================================== -->
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="patient-communication-process">
+
+      <!-- Start Event -->
+      <bpmndi:BPMNShape id="StartEvent_VisitCompleted_di" bpmnElement="StartEvent_VisitCompleted">
+        <dc:Bounds x="152" y="202" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="133" y="245" width="75" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Ingest Visit Data -->
+      <bpmndi:BPMNShape id="Task_IngestData_di" bpmnElement="Task_IngestData">
+        <dc:Bounds x="240" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Parallel Fork -->
+      <bpmndi:BPMNShape id="Gateway_ParallelFork_di" bpmnElement="Gateway_ParallelFork" isMarkerVisible="true">
+        <dc:Bounds x="395" y="195" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="375" y="165" width="90" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Draft Summary (top parallel path) -->
+      <bpmndi:BPMNShape id="Task_DraftSummary_di" bpmnElement="Task_DraftSummary">
+        <dc:Bounds x="510" y="60" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Translate (middle parallel path) -->
+      <bpmndi:BPMNShape id="Task_Translate_di" bpmnElement="Task_Translate">
+        <dc:Bounds x="510" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Drug Check (bottom parallel path) -->
+      <bpmndi:BPMNShape id="Task_DrugCheck_di" bpmnElement="Task_DrugCheck">
+        <dc:Bounds x="510" y="300" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Parallel Join -->
+      <bpmndi:BPMNShape id="Gateway_ParallelJoin_di" bpmnElement="Gateway_ParallelJoin" isMarkerVisible="true">
+        <dc:Bounds x="675" y="195" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="655" y="165" width="90" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Compliance Review -->
+      <bpmndi:BPMNShape id="Task_ComplianceReview_di" bpmnElement="Task_ComplianceReview">
+        <dc:Bounds x="790" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Compliance Gateway -->
+      <bpmndi:BPMNShape id="Gateway_CompliancePassed_di" bpmnElement="Gateway_CompliancePassed" isMarkerVisible="true">
+        <dc:Bounds x="955" y="195" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="935" y="165" width="90" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Clinician Approval (User Task) -->
+      <bpmndi:BPMNShape id="Task_ClinicianApproval_di" bpmnElement="Task_ClinicianApproval">
+        <dc:Bounds x="1070" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- Approved Gateway -->
+      <bpmndi:BPMNShape id="Gateway_Approved_di" bpmnElement="Gateway_Approved" isMarkerVisible="true">
+        <dc:Bounds x="1235" y="195" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1237" y="165" width="50" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Send to Patient -->
+      <bpmndi:BPMNShape id="Task_SendToPatient_di" bpmnElement="Task_SendToPatient">
+        <dc:Bounds x="1350" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- End Event: Communication Sent -->
+      <bpmndi:BPMNShape id="EndEvent_Sent_di" bpmnElement="EndEvent_Sent">
+        <dc:Bounds x="1512" y="202" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1487" y="245" width="87" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- End Event: Flagged for Manual Review (below compliance gateway) -->
+      <bpmndi:BPMNShape id="EndEvent_Flagged_di" bpmnElement="EndEvent_Flagged">
+        <dc:Bounds x="962" y="392" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="936" y="435" width="90" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <!-- Revise Draft (below approved gateway, loops back) -->
+      <bpmndi:BPMNShape id="Task_ReviseDraft_di" bpmnElement="Task_ReviseDraft">
+        <dc:Bounds x="1070" y="370" width="100" height="80" />
+      </bpmndi:BPMNShape>
+
+      <!-- ============================================================== -->
+      <!-- SEQUENCE FLOW EDGES                                              -->
+      <!-- ============================================================== -->
+
+      <!-- Start -> Ingest -->
+      <bpmndi:BPMNEdge id="Flow_Start_to_Ingest_di" bpmnElement="Flow_Start_to_Ingest">
+        <di:waypoint x="188" y="220" />
+        <di:waypoint x="240" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Ingest -> Fork -->
+      <bpmndi:BPMNEdge id="Flow_Ingest_to_Fork_di" bpmnElement="Flow_Ingest_to_Fork">
+        <di:waypoint x="340" y="220" />
+        <di:waypoint x="395" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Fork -> Draft Summary (up) -->
+      <bpmndi:BPMNEdge id="Flow_Fork_to_Draft_di" bpmnElement="Flow_Fork_to_Draft">
+        <di:waypoint x="420" y="195" />
+        <di:waypoint x="420" y="100" />
+        <di:waypoint x="510" y="100" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Fork -> Translate (straight) -->
+      <bpmndi:BPMNEdge id="Flow_Fork_to_Translate_di" bpmnElement="Flow_Fork_to_Translate">
+        <di:waypoint x="445" y="220" />
+        <di:waypoint x="510" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Fork -> Drug Check (down) -->
+      <bpmndi:BPMNEdge id="Flow_Fork_to_DrugCheck_di" bpmnElement="Flow_Fork_to_DrugCheck">
+        <di:waypoint x="420" y="245" />
+        <di:waypoint x="420" y="340" />
+        <di:waypoint x="510" y="340" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Draft -> Join (down) -->
+      <bpmndi:BPMNEdge id="Flow_Draft_to_Join_di" bpmnElement="Flow_Draft_to_Join">
+        <di:waypoint x="610" y="100" />
+        <di:waypoint x="700" y="100" />
+        <di:waypoint x="700" y="195" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Translate -> Join (straight) -->
+      <bpmndi:BPMNEdge id="Flow_Translate_to_Join_di" bpmnElement="Flow_Translate_to_Join">
+        <di:waypoint x="610" y="220" />
+        <di:waypoint x="675" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Drug Check -> Join (up) -->
+      <bpmndi:BPMNEdge id="Flow_DrugCheck_to_Join_di" bpmnElement="Flow_DrugCheck_to_Join">
+        <di:waypoint x="610" y="340" />
+        <di:waypoint x="700" y="340" />
+        <di:waypoint x="700" y="245" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Join -> Compliance Review -->
+      <bpmndi:BPMNEdge id="Flow_Join_to_Compliance_di" bpmnElement="Flow_Join_to_Compliance">
+        <di:waypoint x="725" y="220" />
+        <di:waypoint x="790" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Compliance Review -> Compliance Gateway -->
+      <bpmndi:BPMNEdge id="Flow_Compliance_to_Gateway_di" bpmnElement="Flow_Compliance_to_Gateway">
+        <di:waypoint x="890" y="220" />
+        <di:waypoint x="955" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Compliance Passed -> Clinician Approval -->
+      <bpmndi:BPMNEdge id="Flow_CompliancePassed_di" bpmnElement="Flow_CompliancePassed">
+        <di:waypoint x="1005" y="220" />
+        <di:waypoint x="1070" y="220" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1020" y="202" width="35" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <!-- Compliance Failed -> Flagged End Event (down) -->
+      <bpmndi:BPMNEdge id="Flow_ComplianceFailed_di" bpmnElement="Flow_ComplianceFailed">
+        <di:waypoint x="980" y="245" />
+        <di:waypoint x="980" y="392" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="985" y="313" width="30" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <!-- Clinician Approval -> Approved Gateway -->
+      <bpmndi:BPMNEdge id="Flow_Approval_to_Gateway_di" bpmnElement="Flow_Approval_to_Gateway">
+        <di:waypoint x="1170" y="220" />
+        <di:waypoint x="1235" y="220" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Approved -> Send to Patient -->
+      <bpmndi:BPMNEdge id="Flow_Approved_di" bpmnElement="Flow_Approved">
+        <di:waypoint x="1285" y="220" />
+        <di:waypoint x="1350" y="220" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1295" y="202" width="48" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <!-- Rejected -> Revise Draft (down) -->
+      <bpmndi:BPMNEdge id="Flow_Rejected_di" bpmnElement="Flow_Rejected">
+        <di:waypoint x="1260" y="245" />
+        <di:waypoint x="1260" y="410" />
+        <di:waypoint x="1170" y="410" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1265" y="323" width="45" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <!-- Revise Draft -> back to Compliance Review (the loop) -->
+      <bpmndi:BPMNEdge id="Flow_Revise_to_Compliance_di" bpmnElement="Flow_Revise_to_Compliance">
+        <di:waypoint x="1070" y="410" />
+        <di:waypoint x="840" y="410" />
+        <di:waypoint x="840" y="260" />
+      </bpmndi:BPMNEdge>
+
+      <!-- Send to Patient -> End -->
+      <bpmndi:BPMNEdge id="Flow_Send_to_End_di" bpmnElement="Flow_Send_to_End">
+        <di:waypoint x="1450" y="220" />
+        <di:waypoint x="1512" y="220" />
+      </bpmndi:BPMNEdge>
+
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+
+</bpmn:definitions>

@@ -48,6 +48,22 @@ Automated pre-checks + LLM eval with an auto-regeneration loop:
 
 Every worker writes a structured audit entry tracking: what PHI was accessed, whether it left the system, which service received it, and whether the step was LLM or automation. A final HIPAA compliance report is compiled as a process variable, visible in Operate.
 
+### 4. Structured Email Template
+
+The patient email is rendered using **React Email** — typed JSX components that compile to HTML. The template pulls from every stage of the pipeline:
+
+| Section | Data Source |
+|---------|-------------|
+| Visit Summary | `draft-summary` worker (LLM-generated, quality-checked) |
+| Medications Table | `visitData.prescriptions` + `existingMedications` |
+| Drug Interaction Alerts | `drug-interaction-rules` worker (color-coded by severity) |
+| Side Effect Warnings | Rules engine drug profiles |
+| Translation | `translate` worker (conditional, if language != English) |
+| Quality Scores | `compile-eval-report` worker (readability, completeness, accuracy) |
+| Clinician Badge | Clinician approval step |
+
+This means the email is only as good as the pipeline that feeds it — every section traces back to a governed, audited process step.
+
 ## Pipeline Flow
 
 ```
@@ -111,6 +127,7 @@ Every worker writes a structured audit entry tracking: what PHI was accessed, wh
 | AI agent framework | LangChain | Structured LLM calls with typed output (Zod schemas) |
 | Runtime LLM | Google Gemini (2.5-flash) | Powers drafting, translation, and grounding/tone eval |
 | Development agent | Claude Code (Anthropic) | Built the entire project — code, BPMN, architecture |
+| Email template | React Email | Typed JSX components for structured, consistent patient emails |
 | Email delivery | Resend | Sends final approved communication to patient via email |
 | Drug interaction rules | JSON rules engine | Deterministic drug interaction checks (no LLM) |
 | Quality checks | Flesch-Kincaid, regex, string matching | Automated readability, PHI scan, completeness |
@@ -200,6 +217,8 @@ A random patient is selected each run. All three have been tested end-to-end.
 │   │   └── hipaa-audit.ts             # Audit step creation + report compilation
 │   ├── rules/                         # Deterministic rules data
 │   │   └── drug-interactions.json     # Known drug interaction pairs + side effects
+│   ├── emails/                        # Email templates (React Email)
+│   │   └── PatientSummary.tsx         # Structured patient communication template
 │   ├── workers/                       # Zeebe job workers
 │   │   └── index.ts                   # All 10 workers (7 automation + 3 LLM)
 │   ├── types/                         # TypeScript type definitions

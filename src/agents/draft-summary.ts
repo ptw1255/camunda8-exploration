@@ -1,10 +1,10 @@
-import { ChatAnthropic } from '@langchain/anthropic'
+import { ChatGoogleGenerativeAI } from '@langchain/google-genai'
 import { HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { z } from 'zod'
 import { VisitData, DraftSummary } from '../types/process-variables'
 
-const model = new ChatAnthropic({
-  model: 'claude-sonnet-4-5-20250514',
+const model = new ChatGoogleGenerativeAI({
+  model: 'gemini-2.0-flash',
   temperature: 0.3,
 })
 

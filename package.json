@@ -1,0 +1,45 @@
+{
+  "name": "camunda",
+  "version": "1.0.0",
+  "description": "**Camunda 8 as an AI Agent Orchestration Layer** — a demo showing how BPMN process orchestration brings governance, compliance, and visibility to multi-agent AI systems.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "ts-node src/index.ts",
+    "deploy": "ts-node src/deploy.ts",
+    "start:workers": "ts-node src/workers/index.ts",
+    "start:process": "ts-node src/start-process.ts",
+    "approve": "ts-node src/approve.ts",
+    "test": "jest",
+    "docker:up": "docker compose -f docker/docker-compose.yaml up -d",
+    "docker:down": "docker compose -f docker/docker-compose.yaml down"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ptw1255/camunda8-exploration.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/ptw1255/camunda8-exploration/issues"
+  },
+  "homepage": "https://github.com/ptw1255/camunda8-exploration#readme",
+  "dependencies": {
+    "@camunda8/sdk": "^8.8.5",
+    "@langchain/anthropic": "^1.3.21",
+    "@langchain/core": "^1.1.29",
+    "@langchain/langgraph": "^1.2.0",
+    "dotenv": "^17.3.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.2",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}

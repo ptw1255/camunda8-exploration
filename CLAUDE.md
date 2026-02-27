@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Camunda 8 AI agent orchestration demo. BPMN orchestrates 4 Gemini-powered agents (draft summary, translate, drug interaction check, compliance review) with a human-in-the-loop clinician approval step. Node.js/TypeScript workers connect to Zeebe via gRPC.
+Camunda 8 AI agent orchestration demo. BPMN orchestrates 4 Gemini-powered agents (draft summary, translate, drug interaction check, compliance review) with a human-in-the-loop clinician approval step. Once approved, the final communication is emailed to the patient via Resend. Node.js/TypeScript workers connect to Zeebe via gRPC.
 
 ## Startup Guide
 
@@ -12,7 +12,8 @@ Camunda 8 AI agent orchestration demo. BPMN orchestrates 4 Gemini-powered agents
    - Local self-managed install (Zeebe on port 26500, REST API on port 8080)
    - Or via Docker: `npm run docker:up` (wait ~90 seconds)
 2. **Google Gemini API key** (paid plan) — get one at https://aistudio.google.com/apikey
-3. **Node.js 18+** installed
+3. **Resend API key** (free tier) — get one at https://resend.com
+4. **Node.js 18+** installed
 
 ### Step-by-Step Startup
 
@@ -22,7 +23,7 @@ npm install
 
 # 2. Create .env from template (if it doesn't exist)
 cp .env.example .env
-# Then add your GOOGLE_API_KEY to .env
+# Then add your GOOGLE_API_KEY, RESEND_API_KEY, and PATIENT_EMAIL to .env
 
 # 3. Start Camunda (skip if already running on localhost:26500)
 npm run docker:up
@@ -45,6 +46,7 @@ npm run start:process
 - `npm run start:process` prints the process instance key
 - Operate (http://localhost:8080/operate) shows the process on the BPMN diagram
 - Tasklist (http://localhost:8080/tasklist) shows "Clinician Approval" task after agents complete
+- After clinician approval, check the recipient's inbox for the email from `onboarding@resend.dev`
 
 ### Shutdown
 
@@ -60,6 +62,7 @@ npm run docker:down
 - **Camunda SDK**: `@camunda8/sdk` — Zeebe gRPC client for workers + deployment
 - **LLM**: Google Gemini 2.5 Flash via `@langchain/google-genai`
 - **LangChain**: `@langchain/core` for message types, structured output with Zod schemas
+- **Email**: Resend (`resend` npm package) — sends final approved communication to patient
 - **Process Engine**: Camunda 8 / Zeebe (self-managed, basic auth: demo/demo)
 
 ## Key Architecture Decisions
@@ -79,7 +82,7 @@ npm run docker:down
 | `src/agents/translate.ts` | Translates content to patient's preferred language |
 | `src/agents/drug-interaction-check.ts` | Checks drug interactions between all medications |
 | `src/agents/compliance-review.ts` | Reviews for PHI exposure, readability, medical accuracy |
-| `src/workers/index.ts` | All 6 Zeebe workers (ingest, draft, translate, drug-check, compliance, send) |
+| `src/workers/index.ts` | All 6 Zeebe workers (ingest, draft, translate, drug-check, compliance, send-email) |
 | `src/types/process-variables.ts` | TypeScript interfaces for all process variables |
 | `src/data/sample-visit.ts` | Sample patient data (Maria Garcia, Spanish, respiratory infection) |
 | `src/deploy.ts` | Deploys BPMN to Zeebe |
@@ -94,6 +97,8 @@ Stored in `.env` (not committed). Template in `.env.example`.
 
 ```
 GOOGLE_API_KEY=           # Required — Gemini API key (paid plan recommended)
+RESEND_API_KEY=           # Required — Resend email API key (free tier: 100 emails/day)
+PATIENT_EMAIL=            # Required — recipient email for the final communication
 ZEEBE_GRPC_ADDRESS=localhost:26500
 ZEEBE_REST_ADDRESS=http://localhost:8080/v2
 CAMUNDA_AUTH_STRATEGY=BASIC
@@ -135,6 +140,8 @@ Gateway conditions (FEEL expressions):
 - **Workers not picking up jobs**: Make sure `npm run deploy` was run after any BPMN changes. Workers must be restarted after code changes.
 - **Task not showing in Tasklist**: The BPMN user task needs `<zeebe:userTask />` in extension elements (not the old Zeebe worker-based approach).
 - **Docker port 9600 conflict**: The docker-compose.yaml maps monitoring to port 9601 to avoid conflicts with local Zeebe installs.
+- **Email not arriving**: On Resend's free tier, you can only send to the email associated with your Resend account. Check spam folder — sender is `onboarding@resend.dev`. To send from a custom domain, verify it in the Resend dashboard.
+- **Email send failed**: Check that `RESEND_API_KEY` is set in `.env`. The send-to-patient worker will retry 3 times on failure.
 
 ## Coding Conventions
 

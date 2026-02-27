@@ -39,7 +39,7 @@ After a doctor visit, the system automatically generates a personalized post-vis
         │
   <Approved?> ──No──→ [Revise with feedback] → back to Compliance
         │ Yes
-  [Send to Patient]
+  [Send to Patient via Email]  ← delivered via Resend API
 ```
 
 ## Architecture
@@ -57,13 +57,13 @@ After a doctor visit, the system automatically generates a personalized post-vis
 │  translate (LangChain)                           │
 │  check-drug-interactions (LangChain)             │
 │  compliance-review (LangChain)                   │
-│  send-to-patient                                 │
-└────────────────────┬─────────────────────────────┘
-                     │
-          ┌──────────▼──────────┐
-          │  Google Gemini API  │
-          │  (gemini-2.5-flash) │
-          └─────────────────────┘
+│  send-to-patient (Resend email)                  │
+└──────────┬─────────────────────────┬─────────────┘
+           │                         │
+┌──────────▼──────────┐   ┌─────────▼───────────┐
+│  Google Gemini API  │   │    Resend API        │
+│  (gemini-2.5-flash) │   │  (email delivery)    │
+└─────────────────────┘   └─────────────────────┘
 ```
 
 ## Tech Stack
@@ -76,6 +76,7 @@ After a doctor visit, the system automatically generates a personalized post-vis
 | AI agent framework | LangChain | Structured LLM calls with typed output (Zod schemas) |
 | Runtime LLM | Google Gemini (2.5-flash) | Powers drafting, translation, drug checks, compliance |
 | Development agent | Claude Code (Anthropic) | Built the entire project — code, BPMN, architecture |
+| Email delivery | Resend | Sends final approved communication to patient via email |
 | Workers | Node.js / TypeScript | Connects BPMN tasks to LangChain agents |
 | Infrastructure | Docker or local install | Runs Camunda 8 self-managed |
 
@@ -95,6 +96,7 @@ After a doctor visit, the system automatically generates a personalized post-vis
 
 - [Node.js](https://nodejs.org/) (v18+)
 - [Google Gemini API key](https://aistudio.google.com/apikey) (paid plan recommended — free tier has strict rate limits)
+- [Resend API key](https://resend.com) (free tier — 100 emails/day)
 - A running Camunda 8 instance (local self-managed or Docker)
 
 ## Quick Start
@@ -107,9 +109,10 @@ cd camunda8-exploration
 # 2. Install dependencies
 npm install
 
-# 3. Set your API key
+# 3. Set your API keys
 cp .env.example .env
-# Edit .env and add your GOOGLE_API_KEY
+# Edit .env and add your GOOGLE_API_KEY and RESEND_API_KEY
+# Set PATIENT_EMAIL to the recipient address
 
 # 4. Start Camunda 8 (if not already running)
 npm run docker:up

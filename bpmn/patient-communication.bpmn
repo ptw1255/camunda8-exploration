@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.44.0">
-  <bpmn:process id="patient-communication-process" name="Patient Communication Pipeline" isExecutable="true">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Claude Code" exporterVersion="1.0.0">
+  <bpmn:process id="patient-communication-process" name="Patient Communication Pipeline v4" isExecutable="true">
+
+    <!-- START -->
     <bpmn:startEvent id="StartEvent_VisitCompleted" name="Visit Completed">
       <bpmn:outgoing>Flow_Start_to_Ingest</bpmn:outgoing>
     </bpmn:startEvent>
+
+    <!-- 1. Ingest Visit Data (automation) -->
     <bpmn:serviceTask id="Task_IngestData" name="Ingest Visit Data">
       <bpmn:extensionElements>
         <zeebe:taskDefinition type="ingest-visit-data" />
@@ -11,12 +15,16 @@
       <bpmn:incoming>Flow_Start_to_Ingest</bpmn:incoming>
       <bpmn:outgoing>Flow_Ingest_to_Fork</bpmn:outgoing>
     </bpmn:serviceTask>
+
+    <!-- PARALLEL FORK -->
     <bpmn:parallelGateway id="Gateway_ParallelFork" name="Run Agents in Parallel">
       <bpmn:incoming>Flow_Ingest_to_Fork</bpmn:incoming>
       <bpmn:outgoing>Flow_Fork_to_Draft</bpmn:outgoing>
       <bpmn:outgoing>Flow_Fork_to_Translate</bpmn:outgoing>
       <bpmn:outgoing>Flow_Fork_to_DrugCheck</bpmn:outgoing>
     </bpmn:parallelGateway>
+
+    <!-- 2. Draft Summary (LLM) -->
     <bpmn:serviceTask id="Task_DraftSummary" name="Draft Summary">
       <bpmn:extensionElements>
         <zeebe:taskDefinition type="draft-summary" />
@@ -24,6 +32,8 @@
       <bpmn:incoming>Flow_Fork_to_Draft</bpmn:incoming>
       <bpmn:outgoing>Flow_Draft_to_Join</bpmn:outgoing>
     </bpmn:serviceTask>
+
+    <!-- 3. Translate (LLM) -->
     <bpmn:serviceTask id="Task_Translate" name="Translate to Patient Language">
       <bpmn:extensionElements>
         <zeebe:taskDefinition type="translate" />
@@ -31,65 +41,126 @@
       <bpmn:incoming>Flow_Fork_to_Translate</bpmn:incoming>
       <bpmn:outgoing>Flow_Translate_to_Join</bpmn:outgoing>
     </bpmn:serviceTask>
-    <bpmn:serviceTask id="Task_DrugCheck" name="Check Drug Interactions">
+
+    <!-- 4. Drug Interaction Check — Rules Engine (automation) -->
+    <bpmn:serviceTask id="Task_DrugCheck" name="Drug Interaction Check (Rules)">
       <bpmn:extensionElements>
-        <zeebe:taskDefinition type="check-drug-interactions" />
+        <zeebe:taskDefinition type="check-drug-interactions-rules" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Fork_to_DrugCheck</bpmn:incoming>
       <bpmn:outgoing>Flow_DrugCheck_to_Join</bpmn:outgoing>
     </bpmn:serviceTask>
+
+    <!-- PARALLEL JOIN -->
     <bpmn:parallelGateway id="Gateway_ParallelJoin" name="All Agents Complete">
       <bpmn:incoming>Flow_Draft_to_Join</bpmn:incoming>
       <bpmn:incoming>Flow_Translate_to_Join</bpmn:incoming>
       <bpmn:incoming>Flow_DrugCheck_to_Join</bpmn:incoming>
-      <bpmn:outgoing>Flow_Join_to_Compliance</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Join_to_PreChecks</bpmn:outgoing>
     </bpmn:parallelGateway>
-    <bpmn:serviceTask id="Task_ComplianceReview" name="Compliance Review">
+
+    <!-- 5. Automated Pre-Checks (automation) -->
+    <bpmn:serviceTask id="Task_AutomatedPreChecks" name="Automated Pre-Checks">
       <bpmn:extensionElements>
-        <zeebe:taskDefinition type="compliance-review" />
+        <zeebe:taskDefinition type="automated-pre-checks" />
       </bpmn:extensionElements>
-      <bpmn:incoming>Flow_Join_to_Compliance</bpmn:incoming>
-      <bpmn:incoming>Flow_Revise_to_Compliance</bpmn:incoming>
-      <bpmn:outgoing>Flow_Compliance_to_Gateway</bpmn:outgoing>
+      <bpmn:incoming>Flow_Join_to_PreChecks</bpmn:incoming>
+      <bpmn:incoming>Flow_AutoRegen_to_PreChecks</bpmn:incoming>
+      <bpmn:incoming>Flow_Revise_to_PreChecks</bpmn:incoming>
+      <bpmn:outgoing>Flow_PreChecks_to_LlmEval</bpmn:outgoing>
     </bpmn:serviceTask>
-    <bpmn:exclusiveGateway id="Gateway_CompliancePassed" name="Compliance Passed?" default="Flow_CompliancePassed">
-      <bpmn:incoming>Flow_Compliance_to_Gateway</bpmn:incoming>
-      <bpmn:outgoing>Flow_CompliancePassed</bpmn:outgoing>
-      <bpmn:outgoing>Flow_ComplianceFailed</bpmn:outgoing>
+
+    <!-- 6. LLM Eval: Grounding + Tone (LLM) -->
+    <bpmn:serviceTask id="Task_LlmEval" name="LLM Eval: Grounding + Tone">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="llm-eval" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_PreChecks_to_LlmEval</bpmn:incoming>
+      <bpmn:outgoing>Flow_LlmEval_to_CompileEval</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- 7. Compile Eval Report (automation) -->
+    <bpmn:serviceTask id="Task_CompileEvalReport" name="Compile Eval Report">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="compile-eval-report" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_LlmEval_to_CompileEval</bpmn:incoming>
+      <bpmn:outgoing>Flow_CompileEval_to_EvalGateway</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- EVAL GATEWAY: Meets Benchmark? -->
+    <bpmn:exclusiveGateway id="Gateway_EvalPassed" name="Meets Benchmark?" default="Flow_EvalPassed">
+      <bpmn:incoming>Flow_CompileEval_to_EvalGateway</bpmn:incoming>
+      <bpmn:outgoing>Flow_EvalPassed</bpmn:outgoing>
+      <bpmn:outgoing>Flow_EvalFailed</bpmn:outgoing>
     </bpmn:exclusiveGateway>
+
+    <!-- ATTEMPT GATEWAY: Attempt <= 1? -->
+    <bpmn:exclusiveGateway id="Gateway_AttemptCheck" name="First Attempt?" default="Flow_EscalateToClinician">
+      <bpmn:incoming>Flow_EvalFailed</bpmn:incoming>
+      <bpmn:outgoing>Flow_AutoRegenerate</bpmn:outgoing>
+      <bpmn:outgoing>Flow_EscalateToClinician</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- 8. Auto-Regenerate Draft (automation — prepares feedback) -->
+    <bpmn:serviceTask id="Task_AutoRegenerate" name="Auto-Regenerate Draft">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="auto-regenerate-draft" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_AutoRegenerate</bpmn:incoming>
+      <bpmn:outgoing>Flow_AutoRegen_to_PreChecks</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- CLINICIAN APPROVAL (user task) -->
     <bpmn:userTask id="Task_ClinicianApproval" name="Clinician Approval">
       <bpmn:extensionElements>
         <zeebe:userTask />
       </bpmn:extensionElements>
-      <bpmn:incoming>Flow_CompliancePassed</bpmn:incoming>
-      <bpmn:incoming>Flow_ComplianceFailed</bpmn:incoming>
+      <bpmn:incoming>Flow_EvalPassed</bpmn:incoming>
+      <bpmn:incoming>Flow_EscalateToClinician</bpmn:incoming>
       <bpmn:outgoing>Flow_Approval_to_Gateway</bpmn:outgoing>
     </bpmn:userTask>
+
+    <!-- APPROVED GATEWAY -->
     <bpmn:exclusiveGateway id="Gateway_Approved" name="Approved?" default="Flow_Approved">
       <bpmn:incoming>Flow_Approval_to_Gateway</bpmn:incoming>
       <bpmn:outgoing>Flow_Approved</bpmn:outgoing>
       <bpmn:outgoing>Flow_Rejected</bpmn:outgoing>
     </bpmn:exclusiveGateway>
+
+    <!-- 9. Compile HIPAA Audit Report (automation) -->
+    <bpmn:serviceTask id="Task_CompileHipaaReport" name="Compile HIPAA Report">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="compile-hipaa-report" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Approved</bpmn:incoming>
+      <bpmn:outgoing>Flow_Hipaa_to_Send</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- 10. Send to Patient (automation) -->
     <bpmn:serviceTask id="Task_SendToPatient" name="Send to Patient">
       <bpmn:extensionElements>
         <zeebe:taskDefinition type="send-to-patient" />
       </bpmn:extensionElements>
-      <bpmn:incoming>Flow_Approved</bpmn:incoming>
+      <bpmn:incoming>Flow_Hipaa_to_Send</bpmn:incoming>
       <bpmn:outgoing>Flow_Send_to_End</bpmn:outgoing>
     </bpmn:serviceTask>
+
+    <!-- Revise Draft (uses draft-summary worker with feedback) -->
     <bpmn:serviceTask id="Task_ReviseDraft" name="Revise Draft">
       <bpmn:extensionElements>
         <zeebe:taskDefinition type="draft-summary" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Rejected</bpmn:incoming>
-      <bpmn:outgoing>Flow_Revise_to_Compliance</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Revise_to_PreChecks</bpmn:outgoing>
     </bpmn:serviceTask>
+
+    <!-- END -->
     <bpmn:endEvent id="EndEvent_Sent" name="Communication Sent">
       <bpmn:incoming>Flow_Send_to_End</bpmn:incoming>
     </bpmn:endEvent>
-    <bpmn:endEvent id="EndEvent_Flagged" name="Flagged for Manual Review">
-      <bpmn:incoming>Flow_ComplianceFailed</bpmn:incoming>
-    </bpmn:endEvent>
+
+    <!-- SEQUENCE FLOWS -->
     <bpmn:sequenceFlow id="Flow_Start_to_Ingest" sourceRef="StartEvent_VisitCompleted" targetRef="Task_IngestData" />
     <bpmn:sequenceFlow id="Flow_Ingest_to_Fork" sourceRef="Task_IngestData" targetRef="Gateway_ParallelFork" />
     <bpmn:sequenceFlow id="Flow_Fork_to_Draft" sourceRef="Gateway_ParallelFork" targetRef="Task_DraftSummary" />
@@ -98,37 +169,64 @@
     <bpmn:sequenceFlow id="Flow_Draft_to_Join" sourceRef="Task_DraftSummary" targetRef="Gateway_ParallelJoin" />
     <bpmn:sequenceFlow id="Flow_Translate_to_Join" sourceRef="Task_Translate" targetRef="Gateway_ParallelJoin" />
     <bpmn:sequenceFlow id="Flow_DrugCheck_to_Join" sourceRef="Task_DrugCheck" targetRef="Gateway_ParallelJoin" />
-    <bpmn:sequenceFlow id="Flow_Join_to_Compliance" sourceRef="Gateway_ParallelJoin" targetRef="Task_ComplianceReview" />
-    <bpmn:sequenceFlow id="Flow_Compliance_to_Gateway" sourceRef="Task_ComplianceReview" targetRef="Gateway_CompliancePassed" />
-    <bpmn:sequenceFlow id="Flow_CompliancePassed" name="Passed" sourceRef="Gateway_CompliancePassed" targetRef="Task_ClinicianApproval" />
-    <bpmn:sequenceFlow id="Flow_ComplianceFailed" name="Failed — Needs Review" sourceRef="Gateway_CompliancePassed" targetRef="Task_ClinicianApproval">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= complianceReview.passed = false</bpmn:conditionExpression>
+    <bpmn:sequenceFlow id="Flow_Join_to_PreChecks" sourceRef="Gateway_ParallelJoin" targetRef="Task_AutomatedPreChecks" />
+    <bpmn:sequenceFlow id="Flow_PreChecks_to_LlmEval" sourceRef="Task_AutomatedPreChecks" targetRef="Task_LlmEval" />
+    <bpmn:sequenceFlow id="Flow_LlmEval_to_CompileEval" sourceRef="Task_LlmEval" targetRef="Task_CompileEvalReport" />
+    <bpmn:sequenceFlow id="Flow_CompileEval_to_EvalGateway" sourceRef="Task_CompileEvalReport" targetRef="Gateway_EvalPassed" />
+
+    <!-- Eval passed → Clinician Approval -->
+    <bpmn:sequenceFlow id="Flow_EvalPassed" name="Passed" sourceRef="Gateway_EvalPassed" targetRef="Task_ClinicianApproval" />
+
+    <!-- Eval failed → Check attempt count -->
+    <bpmn:sequenceFlow id="Flow_EvalFailed" name="Below Benchmark" sourceRef="Gateway_EvalPassed" targetRef="Gateway_AttemptCheck">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= evalReport.overallPassed = false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+
+    <!-- First attempt → auto-regenerate -->
+    <bpmn:sequenceFlow id="Flow_AutoRegenerate" name="Auto-Regenerate" sourceRef="Gateway_AttemptCheck" targetRef="Task_AutoRegenerate">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= evalAttempts &lt; 2</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <!-- Second attempt → escalate to clinician (flagged) -->
+    <bpmn:sequenceFlow id="Flow_EscalateToClinician" name="Escalate to Clinician" sourceRef="Gateway_AttemptCheck" targetRef="Task_ClinicianApproval" />
+
+    <!-- Auto-regen loops back to pre-checks -->
+    <bpmn:sequenceFlow id="Flow_AutoRegen_to_PreChecks" sourceRef="Task_AutoRegenerate" targetRef="Task_AutomatedPreChecks" />
+
+    <!-- Clinician decision -->
     <bpmn:sequenceFlow id="Flow_Approval_to_Gateway" sourceRef="Task_ClinicianApproval" targetRef="Gateway_Approved" />
-    <bpmn:sequenceFlow id="Flow_Approved" name="Approved" sourceRef="Gateway_Approved" targetRef="Task_SendToPatient" />
+    <bpmn:sequenceFlow id="Flow_Approved" name="Approved" sourceRef="Gateway_Approved" targetRef="Task_CompileHipaaReport" />
     <bpmn:sequenceFlow id="Flow_Rejected" name="Rejected" sourceRef="Gateway_Approved" targetRef="Task_ReviseDraft">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= clinicianDecision.approved = false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="Flow_Revise_to_Compliance" sourceRef="Task_ReviseDraft" targetRef="Task_ComplianceReview" />
+
+    <!-- Revise loops back to pre-checks -->
+    <bpmn:sequenceFlow id="Flow_Revise_to_PreChecks" sourceRef="Task_ReviseDraft" targetRef="Task_AutomatedPreChecks" />
+
+    <!-- HIPAA → Send → End -->
+    <bpmn:sequenceFlow id="Flow_Hipaa_to_Send" sourceRef="Task_CompileHipaaReport" targetRef="Task_SendToPatient" />
     <bpmn:sequenceFlow id="Flow_Send_to_End" sourceRef="Task_SendToPatient" targetRef="EndEvent_Sent" />
+
   </bpmn:process>
+
   <bpmndi:BPMNDiagram id="BPMNDiagram_1">
     <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="patient-communication-process">
+      <!-- Start -->
       <bpmndi:BPMNShape id="StartEvent_VisitCompleted_di" bpmnElement="StartEvent_VisitCompleted">
         <dc:Bounds x="152" y="202" width="36" height="36" />
         <bpmndi:BPMNLabel>
           <dc:Bounds x="133" y="245" width="75" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
+      <!-- Ingest -->
       <bpmndi:BPMNShape id="Task_IngestData_di" bpmnElement="Task_IngestData">
         <dc:Bounds x="240" y="180" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Gateway_ParallelFork_di" bpmnElement="Gateway_ParallelFork" isMarkerVisible="true">
+      <!-- Fork -->
+      <bpmndi:BPMNShape id="Gateway_ParallelFork_di" bpmnElement="Gateway_ParallelFork">
         <dc:Bounds x="395" y="195" width="50" height="50" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="375" y="165" width="90" height="27" />
-        </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
+      <!-- Parallel tasks -->
       <bpmndi:BPMNShape id="Task_DraftSummary_di" bpmnElement="Task_DraftSummary">
         <dc:Bounds x="510" y="60" width="100" height="80" />
       </bpmndi:BPMNShape>
@@ -138,48 +236,62 @@
       <bpmndi:BPMNShape id="Task_DrugCheck_di" bpmnElement="Task_DrugCheck">
         <dc:Bounds x="510" y="300" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Gateway_ParallelJoin_di" bpmnElement="Gateway_ParallelJoin" isMarkerVisible="true">
+      <!-- Join -->
+      <bpmndi:BPMNShape id="Gateway_ParallelJoin_di" bpmnElement="Gateway_ParallelJoin">
         <dc:Bounds x="675" y="195" width="50" height="50" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="655" y="165" width="90" height="27" />
-        </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Task_ComplianceReview_di" bpmnElement="Task_ComplianceReview">
+      <!-- Pre-Checks -->
+      <bpmndi:BPMNShape id="Task_AutomatedPreChecks_di" bpmnElement="Task_AutomatedPreChecks">
         <dc:Bounds x="790" y="180" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Gateway_CompliancePassed_di" bpmnElement="Gateway_CompliancePassed" isMarkerVisible="true">
-        <dc:Bounds x="955" y="195" width="50" height="50" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="935" y="165" width="90" height="27" />
-        </bpmndi:BPMNLabel>
+      <!-- LLM Eval -->
+      <bpmndi:BPMNShape id="Task_LlmEval_di" bpmnElement="Task_LlmEval">
+        <dc:Bounds x="950" y="180" width="100" height="80" />
       </bpmndi:BPMNShape>
+      <!-- Compile Eval Report -->
+      <bpmndi:BPMNShape id="Task_CompileEvalReport_di" bpmnElement="Task_CompileEvalReport">
+        <dc:Bounds x="1110" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <!-- Eval Gateway -->
+      <bpmndi:BPMNShape id="Gateway_EvalPassed_di" bpmnElement="Gateway_EvalPassed" isMarkerVisible="true">
+        <dc:Bounds x="1270" y="195" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <!-- Attempt Gateway -->
+      <bpmndi:BPMNShape id="Gateway_AttemptCheck_di" bpmnElement="Gateway_AttemptCheck" isMarkerVisible="true">
+        <dc:Bounds x="1270" y="315" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <!-- Auto-Regenerate -->
+      <bpmndi:BPMNShape id="Task_AutoRegenerate_di" bpmnElement="Task_AutoRegenerate">
+        <dc:Bounds x="1110" y="400" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <!-- Clinician Approval -->
       <bpmndi:BPMNShape id="Task_ClinicianApproval_di" bpmnElement="Task_ClinicianApproval">
-        <dc:Bounds x="1070" y="180" width="100" height="80" />
+        <dc:Bounds x="1400" y="180" width="100" height="80" />
       </bpmndi:BPMNShape>
+      <!-- Approved Gateway -->
       <bpmndi:BPMNShape id="Gateway_Approved_di" bpmnElement="Gateway_Approved" isMarkerVisible="true">
-        <dc:Bounds x="1235" y="195" width="50" height="50" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="1237" y="165" width="50" height="14" />
-        </bpmndi:BPMNLabel>
+        <dc:Bounds x="1565" y="195" width="50" height="50" />
       </bpmndi:BPMNShape>
+      <!-- Compile HIPAA Report -->
+      <bpmndi:BPMNShape id="Task_CompileHipaaReport_di" bpmnElement="Task_CompileHipaaReport">
+        <dc:Bounds x="1680" y="180" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <!-- Send to Patient -->
       <bpmndi:BPMNShape id="Task_SendToPatient_di" bpmnElement="Task_SendToPatient">
-        <dc:Bounds x="1350" y="180" width="100" height="80" />
+        <dc:Bounds x="1840" y="180" width="100" height="80" />
       </bpmndi:BPMNShape>
+      <!-- Revise Draft -->
       <bpmndi:BPMNShape id="Task_ReviseDraft_di" bpmnElement="Task_ReviseDraft">
-        <dc:Bounds x="1070" y="370" width="100" height="80" />
+        <dc:Bounds x="1400" y="400" width="100" height="80" />
       </bpmndi:BPMNShape>
+      <!-- End -->
       <bpmndi:BPMNShape id="EndEvent_Sent_di" bpmnElement="EndEvent_Sent">
-        <dc:Bounds x="1512" y="202" width="36" height="36" />
+        <dc:Bounds x="2002" y="202" width="36" height="36" />
         <bpmndi:BPMNLabel>
-          <dc:Bounds x="1487" y="245" width="87" height="27" />
+          <dc:Bounds x="1977" y="245" width="87" height="27" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EndEvent_Flagged_di" bpmnElement="EndEvent_Flagged">
-        <dc:Bounds x="962" y="302" width="36" height="36" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="943" y="345" width="76" height="27" />
-        </bpmndi:BPMNLabel>
-      </bpmndi:BPMNShape>
+      <!-- EDGES -->
       <bpmndi:BPMNEdge id="Flow_Start_to_Ingest_di" bpmnElement="Flow_Start_to_Ingest">
         <di:waypoint x="188" y="220" />
         <di:waypoint x="240" y="220" />
@@ -216,55 +328,70 @@
         <di:waypoint x="700" y="340" />
         <di:waypoint x="700" y="245" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Join_to_Compliance_di" bpmnElement="Flow_Join_to_Compliance">
+      <bpmndi:BPMNEdge id="Flow_Join_to_PreChecks_di" bpmnElement="Flow_Join_to_PreChecks">
         <di:waypoint x="725" y="220" />
         <di:waypoint x="790" y="220" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Compliance_to_Gateway_di" bpmnElement="Flow_Compliance_to_Gateway">
+      <bpmndi:BPMNEdge id="Flow_PreChecks_to_LlmEval_di" bpmnElement="Flow_PreChecks_to_LlmEval">
         <di:waypoint x="890" y="220" />
-        <di:waypoint x="955" y="220" />
+        <di:waypoint x="950" y="220" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_CompliancePassed_di" bpmnElement="Flow_CompliancePassed">
-        <di:waypoint x="1005" y="220" />
-        <di:waypoint x="1070" y="220" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="1020" y="202" width="35" height="14" />
-        </bpmndi:BPMNLabel>
+      <bpmndi:BPMNEdge id="Flow_LlmEval_to_CompileEval_di" bpmnElement="Flow_LlmEval_to_CompileEval">
+        <di:waypoint x="1050" y="220" />
+        <di:waypoint x="1110" y="220" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_ComplianceFailed_di" bpmnElement="Flow_ComplianceFailed">
-        <di:waypoint x="980" y="245" />
-        <di:waypoint x="980" y="302" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="985" y="267" width="30" height="14" />
-        </bpmndi:BPMNLabel>
+      <bpmndi:BPMNEdge id="Flow_CompileEval_to_EvalGateway_di" bpmnElement="Flow_CompileEval_to_EvalGateway">
+        <di:waypoint x="1210" y="220" />
+        <di:waypoint x="1270" y="220" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Approval_to_Gateway_di" bpmnElement="Flow_Approval_to_Gateway">
-        <di:waypoint x="1170" y="220" />
-        <di:waypoint x="1235" y="220" />
+      <bpmndi:BPMNEdge id="Flow_EvalPassed_di" bpmnElement="Flow_EvalPassed">
+        <di:waypoint x="1320" y="220" />
+        <di:waypoint x="1400" y="220" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Approved_di" bpmnElement="Flow_Approved">
-        <di:waypoint x="1285" y="220" />
-        <di:waypoint x="1350" y="220" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="1295" y="202" width="48" height="14" />
-        </bpmndi:BPMNLabel>
+      <bpmndi:BPMNEdge id="Flow_EvalFailed_di" bpmnElement="Flow_EvalFailed">
+        <di:waypoint x="1295" y="245" />
+        <di:waypoint x="1295" y="315" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Rejected_di" bpmnElement="Flow_Rejected">
-        <di:waypoint x="1260" y="245" />
-        <di:waypoint x="1260" y="410" />
-        <di:waypoint x="1170" y="410" />
-        <bpmndi:BPMNLabel>
-          <dc:Bounds x="1265" y="323" width="45" height="14" />
-        </bpmndi:BPMNLabel>
+      <bpmndi:BPMNEdge id="Flow_AutoRegenerate_di" bpmnElement="Flow_AutoRegenerate">
+        <di:waypoint x="1270" y="340" />
+        <di:waypoint x="1160" y="340" />
+        <di:waypoint x="1160" y="400" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Revise_to_Compliance_di" bpmnElement="Flow_Revise_to_Compliance">
-        <di:waypoint x="1070" y="410" />
-        <di:waypoint x="840" y="410" />
+      <bpmndi:BPMNEdge id="Flow_EscalateToClinician_di" bpmnElement="Flow_EscalateToClinician">
+        <di:waypoint x="1320" y="340" />
+        <di:waypoint x="1450" y="340" />
+        <di:waypoint x="1450" y="260" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_AutoRegen_to_PreChecks_di" bpmnElement="Flow_AutoRegen_to_PreChecks">
+        <di:waypoint x="1110" y="440" />
+        <di:waypoint x="840" y="440" />
         <di:waypoint x="840" y="260" />
       </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Approval_to_Gateway_di" bpmnElement="Flow_Approval_to_Gateway">
+        <di:waypoint x="1500" y="220" />
+        <di:waypoint x="1565" y="220" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Approved_di" bpmnElement="Flow_Approved">
+        <di:waypoint x="1615" y="220" />
+        <di:waypoint x="1680" y="220" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Rejected_di" bpmnElement="Flow_Rejected">
+        <di:waypoint x="1590" y="245" />
+        <di:waypoint x="1590" y="440" />
+        <di:waypoint x="1500" y="440" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Revise_to_PreChecks_di" bpmnElement="Flow_Revise_to_PreChecks">
+        <di:waypoint x="1400" y="440" />
+        <di:waypoint x="840" y="500" />
+        <di:waypoint x="840" y="260" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Hipaa_to_Send_di" bpmnElement="Flow_Hipaa_to_Send">
+        <di:waypoint x="1780" y="220" />
+        <di:waypoint x="1840" y="220" />
+      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Send_to_End_di" bpmnElement="Flow_Send_to_End">
-        <di:waypoint x="1450" y="220" />
-        <di:waypoint x="1512" y="220" />
+        <di:waypoint x="1940" y="220" />
+        <di:waypoint x="2002" y="220" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

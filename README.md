@@ -132,6 +132,9 @@ This means the email is only as good as the pipeline that feeds it — every sec
 | Drug interaction rules | JSON rules engine | Deterministic drug interaction checks (no LLM) |
 | Quality checks | Flesch-Kincaid, regex, string matching | Automated readability, PHI scan, completeness |
 | Workers | Node.js / TypeScript | 10 workers: 7 automation + 3 LLM |
+| Metrics | Prometheus + prom-client | Worker latency, eval pass rates, pipeline throughput |
+| Dashboard | Grafana | Pre-built 8-panel dashboard, auto-provisioned on startup |
+| Testing | Jest + ts-jest | 71 unit tests across all automation modules |
 
 ## Prerequisites
 
@@ -184,7 +187,9 @@ npm run start:process
 **Dashboards:**
 - **Operate** (process visualization): http://localhost:8080/operate
 - **Tasklist** (human approval): http://localhost:8080/tasklist
-- Login: `demo` / `demo`
+- **Grafana** (pipeline metrics): http://localhost:3000
+- **Prometheus** (raw metrics): http://localhost:9090
+- Camunda login: `demo` / `demo` | Grafana login: `admin` / `admin` (or anonymous viewer)
 
 ## Sample Patients
 
@@ -198,6 +203,49 @@ The pipeline comes with 3 sample patient cases:
 
 A random patient is selected each run. All three have been tested end-to-end.
 
+## Testing
+
+71 unit tests covering all deterministic automation modules. No mocks, no network, no Docker required.
+
+```bash
+npm test              # Run all tests
+npm run test:watch    # Watch mode
+npm run test:coverage # Coverage report
+```
+
+| Module | Tests | What's Tested |
+|--------|-------|---------------|
+| Drug interaction rules | 12 | Per-patient interaction detection, severity classification, drug name normalization |
+| Readability | 8 | Flesch-Kincaid scoring, grade boundaries, edge cases |
+| Completeness | 10 | Rx/Dx mention tracking, score thresholds, key term extraction |
+| PHI scanner | 11 | SSN, MRN, DOB, phone, email detection, CPT false positive filtering |
+| Pre-checks | 5 | Integration of all 3 checks, pass/fail combinations |
+| HIPAA audit | 15 | Audit step creation, immutable append, report compilation, compliance flags |
+| Email template | 9 | HTML rendering, section content, conditional translation, quality scores |
+
+## Observability
+
+The pipeline exports Prometheus metrics from every worker, visualized in a pre-built Grafana dashboard.
+
+```bash
+npm run docker:up       # Starts Prometheus + Grafana alongside Camunda
+npm run start:workers   # Workers expose metrics at http://localhost:9464/metrics
+# Open http://localhost:3000 for the dashboard
+```
+
+**Metrics collected:**
+
+| Metric | Type | What It Measures |
+|--------|------|-----------------|
+| `pipeline_worker_duration_seconds` | Histogram | Per-step latency, labeled by worker and type (LLM vs automation) |
+| `pipeline_step_count_total` | Counter | Step execution counts |
+| `pipeline_eval_result_total` | Counter | Pass/fail rates by eval dimension (readability, completeness, grounding, tone, PHI) |
+| `pipeline_regen_attempts_total` | Counter | Auto-regeneration loop triggers |
+| `pipeline_email_result_total` | Counter | Email delivery success/failure |
+| `pipeline_active_processes` | Gauge | Currently running process instances |
+
+**Dashboard panels:** Pipeline throughput, active processes, worker latency (p50/p95), LLM vs automation latency, eval pass rates, auto-regen count, email success rate, step type split.
+
 ## Project Structure
 
 ```
@@ -208,7 +256,7 @@ A random patient is selected each run. All three have been tested end-to-end.
 │   │   ├── draft-summary.ts           # Generates patient-friendly visit summary
 │   │   ├── translate.ts               # Translates to patient's language
 │   │   └── eval.ts                    # Grounding + tone quality eval
-│   ├── automation/                    # Deterministic automation modules
+│   ├── automation/                    # Deterministic automation modules (+ co-located tests)
 │   │   ├── drug-interaction-rules.ts  # Rules engine (replaces LLM drug check)
 │   │   ├── readability.ts             # Flesch-Kincaid grade level
 │   │   ├── completeness.ts            # Checks all Rx/Dx/warnings mentioned
@@ -219,16 +267,28 @@ A random patient is selected each run. All three have been tested end-to-end.
 │   │   └── drug-interactions.json     # Known drug interaction pairs + side effects
 │   ├── emails/                        # Email templates (React Email)
 │   │   └── PatientSummary.tsx         # Structured patient communication template
+│   ├── metrics/                       # Prometheus observability
+│   │   ├── index.ts                   # Metric definitions (histograms, counters, gauges)
+│   │   └── middleware.ts              # Express server for /metrics endpoint
 │   ├── workers/                       # Zeebe job workers
 │   │   └── index.ts                   # All 10 workers (7 automation + 3 LLM)
 │   ├── types/                         # TypeScript type definitions
 │   │   └── process-variables.ts       # Interfaces for evals, audit, automation
 │   ├── data/                          # Sample data
 │   │   └── sample-visit.ts            # 3 patient cases with random selection
+│   ├── test-fixtures.ts               # Shared test data for all test suites
 │   ├── deploy.ts                      # BPMN deployment script
 │   ├── start-process.ts               # Process instance starter
 │   └── approve.ts                     # Clinician approval CLI
+├── docker/
+│   ├── docker-compose.yaml            # Camunda + Prometheus + Grafana
+│   ├── prometheus.yml                 # Scrape config for workers + Camunda
+│   └── grafana/                       # Auto-provisioned dashboard + datasource
+│       ├── dashboards/
+│       │   └── pipeline-overview.json # 8-panel pipeline health dashboard
+│       └── provisioning/
 ├── docs/plans/                        # Design and implementation docs
+├── jest.config.js                     # Jest test configuration
 ├── .env.example                       # Environment variable template
 └── README.md
 ```

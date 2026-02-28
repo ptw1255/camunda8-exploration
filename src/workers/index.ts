@@ -14,21 +14,44 @@ import {
   HipaaAuditStep,
   EvalReport,
 } from '../types/process-variables'
+import { startMetricsServer } from '../metrics/middleware'
+import {
+  workerDuration, stepCount, evalResult,
+  regenAttempts, emailResult, activeProcesses,
+} from '../metrics/index'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
 const camunda = new Camunda8()
 const zeebe = camunda.getZeebeGrpcApiClient()
 
+// Start Prometheus metrics server
+startMetricsServer()
+
 // Helper to safely get audit steps from variables
 function getAuditSteps(variables: any): HipaaAuditStep[] {
   return variables.hipaaAudit?.steps || []
 }
 
+// Metrics wrapper — times execution and increments step counter
+function withMetrics<T>(workerName: string, workerType: 'llm' | 'automation', handler: (job: any) => T): (job: any) => T {
+  return (job) => {
+    const end = workerDuration.startTimer({ worker: workerName, type: workerType })
+    stepCount.inc({ worker: workerName, type: workerType })
+    const result = handler(job)
+    if (result && typeof (result as any).then === 'function') {
+      return (result as any).then((res: any) => { end(); return res }).catch((err: any) => { end(); throw err }) as T
+    }
+    end()
+    return result
+  }
+}
+
 // --- Worker 1: Ingest Visit Data (automation) ---
 zeebe.createWorker({
   taskType: 'ingest-visit-data',
-  taskHandler: (job) => {
+  taskHandler: withMetrics('ingest-visit-data', 'automation', (job) => {
+    activeProcesses.inc()
     const { visitData } = job.variables as any
     console.log(`\n[ingest-visit-data] Processing visit for patient: ${visitData?.patientName}`)
 
@@ -42,14 +65,14 @@ zeebe.createWorker({
 
     console.log(`[ingest-visit-data] ✓ Data validated, audit trail started`)
     return job.complete({ visitData, hipaaAudit, evalAttempts: 0 } as any)
-  },
+  }),
 })
 console.log('[Worker] ingest-visit-data registered (automation)')
 
 // --- Worker 2: Draft Summary (LLM) ---
 zeebe.createWorker({
   taskType: 'draft-summary',
-  taskHandler: async (job) => {
+  taskHandler: withMetrics('draft-summary', 'llm', async (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const { visitData } = vars
 
@@ -72,7 +95,7 @@ zeebe.createWorker({
 
     console.log(`[draft-summary] ✓ Draft complete (readability score: ${draftSummary.readabilityScore})`)
     return job.complete({ draftSummary, hipaaAudit } as any)
-  },
+  }),
   timeout: 60_000,
 })
 console.log('[Worker] draft-summary registered (LLM)')
@@ -80,7 +103,7 @@ console.log('[Worker] draft-summary registered (LLM)')
 // --- Worker 3: Translate (LLM) ---
 zeebe.createWorker({
   taskType: 'translate',
-  taskHandler: async (job) => {
+  taskHandler: withMetrics('translate', 'llm', async (job) => {
     const { visitData } = job.variables as unknown as ProcessVariables
     console.log(`\n[translate] Translating to ${visitData.preferredLanguage}...`)
 
@@ -100,7 +123,7 @@ zeebe.createWorker({
 
     console.log(`[translate] ✓ Translation complete to ${translation.language}`)
     return job.complete({ translation, hipaaAudit } as any)
-  },
+  }),
   timeout: 60_000,
 })
 console.log('[Worker] translate registered (LLM)')
@@ -108,7 +131,7 @@ console.log('[Worker] translate registered (LLM)')
 // --- Worker 4: Drug Interaction Check — Rules Engine (automation) ---
 zeebe.createWorker({
   taskType: 'check-drug-interactions-rules',
-  taskHandler: (job) => {
+  taskHandler: withMetrics('check-drug-interactions-rules', 'automation', (job) => {
     const { visitData } = job.variables as unknown as ProcessVariables
     console.log(`\n[drug-check-rules] Checking interactions for ${visitData.prescriptions.length} prescriptions...`)
 
@@ -124,14 +147,14 @@ zeebe.createWorker({
 
     console.log(`[drug-check-rules] ✓ Safe: ${drugInteractionCheck.safe}, Interactions: ${drugInteractionCheck.interactions.length}, Source: ${drugInteractionCheck.source}`)
     return job.complete({ drugInteractionCheck, hipaaAudit } as any)
-  },
+  }),
 })
 console.log('[Worker] check-drug-interactions-rules registered (automation)')
 
 // --- Worker 5: Automated Pre-Checks (automation) ---
 zeebe.createWorker({
   taskType: 'automated-pre-checks',
-  taskHandler: (job) => {
+  taskHandler: withMetrics('automated-pre-checks', 'automation', (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const { draftSummary, visitData, drugInteractionCheck } = vars
 
@@ -161,14 +184,14 @@ zeebe.createWorker({
     console.log(`[pre-checks] Overall: ${automatedPreChecks.allPassed ? 'ALL PASSED' : 'SOME FAILED'}`)
 
     return job.complete({ automatedPreChecks, hipaaAudit } as any)
-  },
+  }),
 })
 console.log('[Worker] automated-pre-checks registered (automation)')
 
 // --- Worker 6: LLM Eval — Grounding + Tone (LLM) ---
 zeebe.createWorker({
   taskType: 'llm-eval',
-  taskHandler: async (job) => {
+  taskHandler: withMetrics('llm-eval', 'llm', async (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const { visitData, draftSummary } = vars
 
@@ -194,7 +217,7 @@ zeebe.createWorker({
     console.log(`[llm-eval] Overall: ${llmEval.allPassed ? 'PASSED' : 'FAILED'}`)
 
     return job.complete({ llmEval, hipaaAudit } as any)
-  },
+  }),
   timeout: 60_000,
 })
 console.log('[Worker] llm-eval registered (LLM)')
@@ -202,7 +225,7 @@ console.log('[Worker] llm-eval registered (LLM)')
 // --- Worker 7: Compile Eval Report (automation) ---
 zeebe.createWorker({
   taskType: 'compile-eval-report',
-  taskHandler: (job) => {
+  taskHandler: withMetrics('compile-eval-report', 'automation', (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const { automatedPreChecks, llmEval } = vars
     const evalAttempts = (vars.evalAttempts || 0) + 1
@@ -242,15 +265,23 @@ zeebe.createWorker({
     console.log(`  Tone: ${evalReport.tone.result}`)
     console.log(`  OVERALL: ${evalReport.overallPassed ? '✓ PASSED' : '✗ FAILED'} (attempt ${evalAttempts})`)
 
+    // Record eval pass/fail metrics
+    evalResult.inc({ metric: 'readability', result: evalReport.readability.passed ? 'pass' : 'fail' })
+    evalResult.inc({ metric: 'completeness', result: evalReport.completeness.passed ? 'pass' : 'fail' })
+    evalResult.inc({ metric: 'phi', result: evalReport.phiScan.clean ? 'pass' : 'fail' })
+    evalResult.inc({ metric: 'grounding', result: evalReport.grounding.passed ? 'pass' : 'fail' })
+    evalResult.inc({ metric: 'tone', result: evalReport.tone.result === 'pass' ? 'pass' : 'fail' })
+
     return job.complete({ evalReport, evalAttempts, hipaaAudit } as any)
-  },
+  }),
 })
 console.log('[Worker] compile-eval-report registered (automation)')
 
 // --- Worker 8: Auto-Regenerate Draft (automation — prepares feedback then re-drafts) ---
 zeebe.createWorker({
   taskType: 'auto-regenerate-draft',
-  taskHandler: async (job) => {
+  taskHandler: withMetrics('auto-regenerate-draft', 'llm', async (job) => {
+    regenAttempts.inc()
     const vars = job.variables as unknown as ProcessVariables
     const { visitData, evalReport } = vars as ProcessVariables & { evalReport?: EvalReport }
 
@@ -292,7 +323,7 @@ zeebe.createWorker({
     console.log(`[auto-regenerate] ✓ New draft generated (readability: ${draftSummary.readabilityScore})`)
 
     return job.complete({ draftSummary, evalFeedback, hipaaAudit } as any)
-  },
+  }),
   timeout: 60_000,
 })
 console.log('[Worker] auto-regenerate-draft registered (LLM)')
@@ -300,7 +331,7 @@ console.log('[Worker] auto-regenerate-draft registered (LLM)')
 // --- Worker 9: Compile HIPAA Report (automation) ---
 zeebe.createWorker({
   taskType: 'compile-hipaa-report',
-  taskHandler: (job) => {
+  taskHandler: withMetrics('compile-hipaa-report', 'automation', (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const processInstanceKey = String(job.processInstanceKey)
 
@@ -328,14 +359,14 @@ zeebe.createWorker({
     }
 
     return job.complete({ hipaaComplianceReport, hipaaAudit } as any)
-  },
+  }),
 })
 console.log('[Worker] compile-hipaa-report registered (automation)')
 
 // --- Worker 10: Send to Patient (automation — email via Resend + React Email) ---
 zeebe.createWorker({
   taskType: 'send-to-patient',
-  taskHandler: async (job) => {
+  taskHandler: withMetrics('send-to-patient', 'automation', async (job) => {
     const vars = job.variables as unknown as ProcessVariables
     const { visitData, draftSummary, translation, drugInteractionCheck } = vars
     const evalReport = (vars as any).evalReport as EvalReport | undefined
@@ -377,9 +408,11 @@ zeebe.createWorker({
     })
 
     if (error) {
+      emailResult.inc({ result: 'failure' })
       console.error(`[send-to-patient] ✗ Email failed:`, error)
       return job.fail(`Email send failed: ${error.message}`, 3)
     }
+    emailResult.inc({ result: 'success' })
 
     const auditStep = createAuditStep(
       'send-to-patient',
@@ -392,12 +425,13 @@ zeebe.createWorker({
     console.log(`[send-to-patient] ✓ Email sent! ID: ${data?.id}`)
     console.log(`${'='.repeat(60)}\n`)
 
+    activeProcesses.dec()
     return job.complete({
       sentAt: new Date().toISOString(),
       emailId: data?.id,
       hipaaAudit,
     } as any)
-  },
+  }),
   timeout: 30_000,
 })
 console.log('[Worker] send-to-patient registered (automation)')

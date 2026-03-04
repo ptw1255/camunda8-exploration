@@ -370,7 +370,10 @@ zeebe.createWorker({
     const vars = job.variables as unknown as ProcessVariables
     const { visitData, draftSummary, translation, drugInteractionCheck } = vars
     const evalReport = (vars as any).evalReport as EvalReport | undefined
-    const recipientEmail = process.env.PATIENT_EMAIL || 'parkerwall.dev@gmail.com'
+    const recipientEmail = process.env.PATIENT_EMAIL
+    if (!recipientEmail) {
+      throw new Error('PATIENT_EMAIL environment variable is required')
+    }
 
     console.log(`\n${'='.repeat(60)}`)
     console.log(`SENDING COMMUNICATION TO PATIENT: ${visitData.patientName}`)

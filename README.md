@@ -4,6 +4,10 @@
 
 Built entirely by **Claude Code** (Anthropic's CLI agent) as the development agent, using **Google Gemini** as the runtime AI model powering the patient-facing agents.
 
+## Product portfolio
+
+The [product case study and management artifacts](docs/product/README.md) frame why governed orchestration matters, identify platform and clinical-operations users, analyze jobs and opportunity costs, map the value proposition, show workflow-specific wireframes, and define an evidence-gated roadmap. They distinguish repository-demonstrated behavior from assumptions; this project remains a production-representative demo, not a validated clinical system.
+
 ## The Problem
 
 AI agents are powerful but ungoverned. When you chain multiple LLM agents together — drafting content, checking compliance, translating — there's no built-in way to enforce that a human reviews the output, that compliance checks can't be skipped, or that every decision is auditable.
